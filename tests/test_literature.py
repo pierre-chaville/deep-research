@@ -1,0 +1,81 @@
+import unittest
+from unittest.mock import patch
+
+import httpx
+from fastapi.testclient import TestClient
+
+from rett.api import app
+from rett.models import Evidence
+from rett.sources import Sources
+
+QUERY = "Rett syndrome AND (communication OR eye gaze) AND adult"
+# Synthetic identifiers and payloads exercise the source contracts offline.
+ABSTRACT = "Adults and children used an eye-gaze communication device."
+XML = f"""<PubmedArticleSet><PubmedArticle><MedlineCitation>
+<PMID>1</PMID><Article><ArticleTitle>Communication in Rett syndrome</ArticleTitle>
+<Abstract><AbstractText>{ABSTRACT}</AbstractText></Abstract></Article>
+</MedlineCitation></PubmedArticle></PubmedArticleSet>"""
+
+
+def source_response(request):
+    if request.url.path.endswith("esearch.fcgi"):
+        assert request.url.params["term"] == QUERY
+        return httpx.Response(200, json={"esearchresult": {"idlist": ["1"]}})
+    if request.url.path.endswith("efetch.fcgi"):
+        return httpx.Response(200, text=XML)
+    if request.url.path.endswith("/search"):
+        return httpx.Response(200, json={"resultList": {"result": [
+            {"title": "Communication in Rett syndrome", "source": "MED", "id": "1", "pmid": "1"},
+        ]}})
+    if request.url.path.endswith("/references"):
+        return httpx.Response(200, json={"referenceList": {"reference": [{"id": "2"}]}})
+    if request.url.path.endswith("/citations"):
+        return httpx.Response(200, json={"citationList": {"citation": [{"id": "3"}]}})
+    return httpx.Response(200, json={"studies": []})
+
+
+class LiteratureTests(unittest.TestCase):
+    def test_benchmark_query_deduplicates_and_preserves_unknown_adult_relevance(self):
+        upstream = httpx.Client(
+            transport=httpx.MockTransport(source_response),
+        )
+        with (
+            TestClient(app) as browser,
+            patch("rett.api.httpx.Client", return_value=upstream),
+            patch("rett.api.database_url", return_value=None),
+        ):
+            response = browser.get("/api/literature", params={"q": QUERY})
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["unavailable_sources"], [])
+        self.assertEqual(len(data["studies"]), 1)
+        self.assertEqual(data["studies"][0]["abstract"], ABSTRACT)
+        self.assertIsNone(data["studies"][0]["adult_relevance"])
+
+    def test_citation_directions(self):
+        with httpx.Client(transport=httpx.MockTransport(source_response)) as upstream:
+            sources = Sources(upstream)
+            self.assertIn("referenceList", sources.citations("1", "references"))
+            self.assertIn("citationList", sources.citations("1", "citations"))
+
+    def test_api_persists_each_source_record_before_display_deduplication(self):
+        upstream = httpx.Client(transport=httpx.MockTransport(source_response))
+        with (
+            TestClient(app) as browser,
+            patch("rett.api.httpx.Client", return_value=upstream),
+            patch("rett.api.database_url", return_value="test-connection"),
+            patch("rett.api.save_studies") as save,
+        ):
+            response = browser.get("/api/literature", params={"q": QUERY})
+        self.assertEqual(response.status_code, 200)
+        url, records = save.call_args.args
+        self.assertEqual(url, "test-connection")
+        self.assertEqual([record.source for record in records], ["PubMed", "Europe PMC"])
+
+    def test_evidence_requires_excerpts_from_the_source(self):
+        evidence = Evidence(identifier="PMID:1", url="https://pubmed.ncbi.nlm.nih.gov/1/",
+                            locator="Abstract", quote="eye-gaze communication device")
+        evidence.verify(ABSTRACT)
+        with self.assertRaises(ValueError):
+            evidence.verify("An unrelated passage")
+
