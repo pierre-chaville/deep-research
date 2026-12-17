@@ -1,0 +1,4 @@
+# Ruff lint and format settings for the Python backend and tests.
+target-version = "py313"
+line-length = 100
+extend-exclude = ["frontend", ".npm-cache"]

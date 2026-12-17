@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Rett Research Assistant is an evidence-grounded literature research tool for Rett syndrome. It is research assistance, not clinical advice. The current increment is a live literature search across PubMed, Europe PMC and ClinicalTrials.gov, with optional PostgreSQL persistence. Multi-hop research, LLM extraction, the knowledge-base views and the weekly watch are planned and not yet implemented. See [ARCHITECTURE.md](ARCHITECTURE.md) for the target design and [README.md](README.md) for setup.
+Rett Research Assistant is an evidence-grounded literature research tool for Rett syndrome. It is research assistance, not clinical advice. The current increment is a live literature search across PubMed, Europe PMC and ClinicalTrials.gov, with optional PostgreSQL persistence. Multi-hop research, LLM extraction, the knowledge-base views and the weekly watch are planned and not yet implemented. Agent orchestration will use LangChain Deep Agents. See [ARCHITECTURE.md](ARCHITECTURE.md) for the target design and [README.md](README.md) for setup.
 
 ## Layout
 
@@ -18,10 +18,12 @@ Generated or local-only: `.venv/`, `frontend/node_modules/`, `frontend/dist/`, `
 Run these from the repository root in PowerShell. The README uses the same Windows paths.
 
 ```powershell
-.venv/Scripts/python -m pip install -r requirements.txt   # backend dependencies
-.venv/Scripts/python -m uvicorn rett.api:app              # API on port 8000
-.venv/Scripts/python -m rett.migrate                      # apply the schema (needs DATABASE_URL)
-.venv/Scripts/python -m unittest discover -s tests -v     # backend tests
+.venv/Scripts/python -m pip install -r requirements-dev.txt  # runtime + dev dependencies (Ruff)
+.venv/Scripts/python -m uvicorn rett.api:app                 # API on port 8000
+.venv/Scripts/python -m rett.migrate                         # apply the schema (needs DATABASE_URL)
+.venv/Scripts/python -m unittest discover -s tests -v        # backend tests
+.venv/Scripts/python -m ruff check .                         # lint (config: ruff.toml)
+.venv/Scripts/python -m ruff format <files>                  # format files you created or rewrote
 ```
 
 ```powershell
@@ -30,7 +32,12 @@ npm run dev     # Vite dev server, proxies /api to 127.0.0.1:8000
 npm run build   # production build: the only frontend check
 ```
 
-No linter, formatter or type checker is configured. Do not add one unless the task asks for it.
+Ruff is the Python linter and formatter. Its settings are in `ruff.toml` (Python 3.13, line length 100), and it is pinned in `requirements-dev.txt`. Runtime dependencies stay in `requirements.txt`. Several existing files are not yet Ruff-formatted, so do not run `ruff format .` across the repository as part of an unrelated change. There is no frontend linter and no type checker.
+
+## Git
+
+- Work on a branch. Commit only when asked, and keep generated files and `.env` out of commits.
+- Keep each commit focused. Put a pure reformat in its own commit, separate from behavior changes.
 
 ## Working rules
 
@@ -61,6 +68,6 @@ These rules apply to code, fixtures, prompts and UI text.
 
 ## Definition of done
 
-1. The backend test suite passes. `npm run build` succeeds if `frontend/` changed.
+1. The backend test suite and `ruff check .` pass. `npm run build` succeeds if `frontend/` changed.
 2. Your report lists what you changed, which commands you ran with their results, and which tests were skipped. The PostgreSQL test skips unless `RETT_TEST_DATABASE_URL` is set.
 3. The report also states any limitations, untested paths or decisions left to a human.

@@ -37,7 +37,10 @@ Keep this split when adding features. A new external source belongs in `sources.
 - Writes that reconcile study IDs, and migrations, take `pg_advisory_xact_lock(WRITE_LOCK)` inside the transaction. New writers that touch `study` or `study_identifier` must take the same lock.
 - Writes are idempotent. Snapshots deduplicate on `(source, external_id, content_hash)`, and identifiers are lowercased in `study_identifiers`. Preserve both properties.
 - The API saves every discovered record, including duplicates across sources. Deduplication is for display only (see `test_api_persists_each_source_record_before_display_deduplication`).
-- **Migrations:** `database.migrate()` currently executes only `migrations/001_initial.sql`, and its statements use `IF NOT EXISTS` so repeated runs are safe. For a schema change, add a new numbered file (`002_<name>.sql`), keep it idempotent, and update `migrate()` to apply it in order. Do not edit an applied migration. There is no version table yet; if you add one, call it out in your report.
+- **Migrations** are numbered SQL files in `migrations/`: `NNN_<snake_case_name>.sql`, three digits, the next unused number, applied in numeric order.
+  - Never edit, renumber or delete a migration once it is committed. Fix mistakes with a new migration.
+  - Keep each file safe to re-run (`IF NOT EXISTS`, `IF EXISTS`), because `rett.migrate` can run against a database that already has it.
+  - Known gap: `database.migrate()` still hard-codes `001_initial.sql`, and no table records which migrations have run. The first task that adds `002_*.sql` must change `migrate()` to apply every `migrations/NNN_*.sql` in order under `WRITE_LOCK`, and test that with `tests/test_database.py`.
 
 ## Tests
 
@@ -49,9 +52,13 @@ Keep this split when adding features. A new external source belongs in `sources.
 
 ## LLM and agent code (not yet implemented)
 
-No LLM provider, agent framework or prompts exist yet. ARCHITECTURE.md plans LLM-assisted extraction and multi-hop research. The orchestration framework has not been chosen. When you add this code:
+Agent orchestration uses **LangChain Deep Agents** (the `deepagents` package, built on LangGraph). No agent code, prompts or LLM provider exist in the repository yet, and the provider and models are still undecided. When you add this code:
 
-- Put it in its own module or package under `rett/` and give that package its own `AGENTS.md` describing entry points, tools, budgets and evaluation.
+- Put it in its own package, `rett/agents/`, and create `rett/agents/AGENTS.md` in the same change. Describe the entry points, subagents, tools, state and persistence, budgets and evaluation as they are actually implemented.
+- Check the current `deepagents` and LangGraph APIs in their official documentation before writing code. Do not rely on remembered signatures. Pin both in `requirements.txt` with bounded ranges.
+- Deep Agents tools are thin wrappers over the existing deterministic code (`Sources`, `database.py`). Do not reimplement HTTP, parsing or SQL inside tools. Tool inputs and outputs are `Record` models, and a tool failure is returned as an explicit error, never as an empty result.
+- Give each subagent one well-defined job, such as search, citation traversal, extraction or comparison. Keep raw source text in tool results and storage instead of piling it into the orchestrator's context.
+- Use Deep Agents' file and state features only for intermediate working notes. Evidence and study records belong in PostgreSQL via `database.py`.
 - Use deterministic Python for anything that does not need judgment: parsing, ID matching, deduplication, citation-graph traversal and diffing.
 - Validate every LLM output against a strict `Record` model. Use `None` for fields the source does not report, and run `Evidence.verify` on every quote before storing it.
 - Carry provenance (identifier, URL, locator, snapshot) through every step. Drop claims that lose their source.
