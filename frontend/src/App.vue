@@ -1,6 +1,7 @@
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { Disclosure, DisclosureButton, DisclosurePanel } from '@headlessui/vue'
+import StudyExtraction from './components/StudyExtraction.vue'
 
 const example = 'Rett syndrome AND (communication OR eye gaze) AND adult'
 const query = ref('')
@@ -9,6 +10,7 @@ const results = ref(null)
 const error = ref('')
 const loading = ref(false)
 const darkMode = ref(document.documentElement.dataset.theme === 'dark')
+const extractionUrls = computed(() => new Set(results.value?.extraction_urls ?? []))
 
 function toggleTheme() {
   darkMode.value = !darkMode.value
@@ -87,6 +89,9 @@ async function search() {
       <p v-if="results.unavailable_sources.length" role="status" class="mt-3 text-amber-900 dark:text-amber-200">
         Unavailable sources: {{ results.unavailable_sources.join(', ') }}.
       </p>
+      <p v-if="results.extraction_availability_error" role="status" class="mt-3 text-amber-900 dark:text-amber-200">
+        {{ results.extraction_availability_error }}
+      </p>
       <ul class="mt-5 space-y-3">
         <li v-for="study in results.studies" :key="study.url" class="rounded-xl border border-emerald-950/15 bg-white p-5 dark:border-emerald-100/20 dark:bg-[#182720]">
           <p class="text-sm text-emerald-950/75 dark:text-emerald-100/80">
@@ -99,6 +104,7 @@ async function search() {
             <DisclosureButton class="mt-3 text-sm font-semibold text-emerald-800 dark:text-emerald-300">Show or hide summary</DisclosureButton>
             <DisclosurePanel class="mt-2 whitespace-pre-line text-sm leading-6">{{ study.abstract }}</DisclosurePanel>
           </Disclosure>
+          <StudyExtraction v-if="extractionUrls.has(study.url)" :study-url="study.url" />
         </li>
       </ul>
     </section>

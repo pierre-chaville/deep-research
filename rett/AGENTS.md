@@ -40,7 +40,7 @@ Keep this split when adding features. A new external source belongs in `sources.
 - **Migrations** are numbered SQL files in `migrations/`: `NNN_<snake_case_name>.sql`, three digits, the next unused number, applied in numeric order.
   - Never edit, renumber or delete a migration once it is committed. Fix mistakes with a new migration.
   - Keep each file safe to re-run (`IF NOT EXISTS`, `IF EXISTS`), because `rett.migrate` can run against a database that already has it.
-  - Known gap: `database.migrate()` still hard-codes `001_initial.sql`, and no table records which migrations have run. The first task that adds `002_*.sql` must change `migrate()` to apply every `migrations/NNN_*.sql` in order under `WRITE_LOCK`, and test that with `tests/test_database.py`.
+  - `database.migrate()` applies numbered SQL files in order in one transaction under `WRITE_LOCK`. It re-runs idempotent migrations on each invocation.
 
 ## Tests
 
@@ -50,9 +50,9 @@ Keep this split when adding features. A new external source belongs in `sources.
 - For each new connector, cover the parsing contract with a fixture, a failure that lands in `unavailable_sources`, and missing fields that stay `None`.
 - Benchmark questions from the project brief (adult communication, mouse-to-trial gaps, and others) make good scenario names. Keep their fixtures synthetic.
 
-## LLM and agent code (not yet implemented)
+## Extraction and planned agent code
 
-Agent orchestration uses **LangChain Deep Agents** (the `deepagents` package, built on LangGraph). No agent code, prompts or LLM provider exist in the repository yet, and the provider and models are still undecided. When you add this code:
+The explicit `rett.extract` operator command coordinates OpenRouter extraction from saved public records. `passages.py` parses the inputs, `extraction.py` validates the structured response and grounds the excerpts, and `database.py` stores the extraction run. Agent orchestration will use **LangChain Deep Agents** (the `deepagents` package, built on LangGraph). When you add agent code:
 
 - Put it in its own package, `rett/agents/`, and create `rett/agents/AGENTS.md` in the same change. Describe the entry points, subagents, tools, state and persistence, budgets and evaluation as they are actually implemented.
 - Check the current `deepagents` and LangGraph APIs in their official documentation before writing code. Do not rely on remembered signatures. Pin both in `requirements.txt` with bounded ranges.

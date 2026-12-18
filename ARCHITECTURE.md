@@ -44,4 +44,8 @@ The Vue interface connects literature search to the typed FastAPI endpoint and t
 
 ## Persistence increment
 
-When `DATABASE_URL` is configured, the search endpoint saves normalized source records and associated text passages to PostgreSQL. Exact identifiers reconcile studies across sources, while content hashes preserve changed versions and deduplicate unchanged records. Automated traversal and synthesis, knowledge-base views, and the weekly job remain subsequent increments.
+When `DATABASE_URL` is configured, the search endpoint saves normalized source records and associated text passages to PostgreSQL. Exact identifiers reconcile studies across sources, while content hashes preserve changed versions and deduplicate unchanged records.
+
+## Extraction increment
+
+An explicit operator job reads one saved snapshot and parses the abstract, matching open-access article XML when supplied, or public trial registry details. OpenRouter returns structured excerpt selections. Local validation verifies each excerpt against the exact passage and builds the normalized result. The extraction is stored separately from source metadata, with its source snapshot, input passages, field-level evidence, model, and prompt version. Automated traversal and synthesis, knowledge-base views, and the weekly job remain subsequent increments.

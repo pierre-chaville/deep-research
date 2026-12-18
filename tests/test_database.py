@@ -6,7 +6,15 @@ import psycopg
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
-from rett.database import migrate, save_studies
+from rett.database import (
+    latest_extraction,
+    load_snapshot,
+    migrate,
+    recent_snapshots,
+    save_extraction,
+    save_studies,
+    urls_with_extractions,
+)
 from rett.models import Study
 
 
@@ -22,20 +30,60 @@ class PersistenceTests(unittest.TestCase):
         url = make_conninfo(base_url, options=f"-csearch_path={schema},public")
         migrate(url)
         migrate(url)
-        pubmed = Study(title="Communication", source="PubMed", pmid="123",
-                       url="https://pubmed.ncbi.nlm.nih.gov/123/", abstract="Initial abstract")
-        europe = Study(title="Communication", source="Europe PMC", doi="10.1234/Example",
-                       url="https://europepmc.org/article/MED/123", abstract="Initial abstract")
+        pubmed = Study(
+            title="Communication",
+            source="PubMed",
+            pmid="123",
+            url="https://pubmed.ncbi.nlm.nih.gov/123/",
+            abstract="Initial abstract",
+        )
+        europe = Study(
+            title="Communication",
+            source="Europe PMC",
+            doi="10.1234/Example",
+            url="https://europepmc.org/article/MED/123",
+            abstract="Initial abstract",
+        )
         save_studies(url, [pubmed, europe])
         save_studies(url, [pubmed, europe])
-        save_studies(url, [pubmed.model_copy(update={"doi": "10.1234/example",
-                                                    "abstract": "Revised abstract"})])
+        save_studies(
+            url,
+            [pubmed.model_copy(update={"doi": "10.1234/example", "abstract": "Revised abstract"})],
+        )
 
         with psycopg.connect(url) as conn:
             self.assertEqual(conn.execute("SELECT count(*) FROM study").fetchone()[0], 1)
             self.assertEqual(conn.execute("SELECT count(*) FROM study_identifier").fetchone()[0], 2)
             self.assertEqual(conn.execute("SELECT count(*) FROM source_snapshot").fetchone()[0], 3)
             self.assertEqual(conn.execute("SELECT count(*) FROM evidence_passage").fetchone()[0], 3)
+
+        snapshot_id, _, _ = recent_snapshots(url)[0]
+        snapshot = load_snapshot(url, snapshot_id)
+        self.assertEqual(snapshot.abstract, "Revised abstract")
+        study_urls = [str(pubmed.url), str(europe.url), "https://example.org/missing"]
+        self.assertEqual(urls_with_extractions(url, study_urls), [])
+        extraction_id = save_extraction(
+            url,
+            snapshot_id,
+            "synthetic/model",
+            "test",
+            [{"locator": "Abstract", "text": snapshot.abstract}],
+            {"study": snapshot.model_dump(mode="json"), "field_evidence": {}},
+        )
+        with psycopg.connect(url) as conn:
+            row = conn.execute(
+                "SELECT snapshot_id, model, result FROM study_extraction WHERE id = %s",
+                (extraction_id,),
+            ).fetchone()
+        self.assertEqual(row[:2], (snapshot_id, "synthetic/model"))
+        self.assertIsNone(latest_extraction(url, "https://example.org/missing"))
+        self.assertEqual(
+            urls_with_extractions(url, study_urls), sorted([str(pubmed.url), str(europe.url)])
+        )
+        # Either source URL can resolve the extraction after the studies are merged.
+        latest = latest_extraction(url, str(europe.url))
+        self.assertEqual(latest["id"], extraction_id)
+        self.assertEqual(latest["study"]["abstract"], "Revised abstract")
 
     @staticmethod
     def drop_schema(url, schema):
