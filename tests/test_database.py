@@ -16,12 +16,13 @@ from rett.database import (
     recent_snapshots,
     save_citation_edges,
     save_extraction,
+    save_org_updates,
     save_raw_responses,
     save_studies,
     study_identifiers,
     urls_with_extractions,
 )
-from rett.models import CitationEdge, Study, WorkRef
+from rett.models import CitationEdge, OrgUpdate, Study, WorkRef
 
 # All identifiers below are synthetic.
 TRIAL = Study(
@@ -180,7 +181,21 @@ class PersistenceTests(unittest.TestCase):
             citing=WorkRef(pmid="1", openalex="W1"), cited=WorkRef(openalex="W2"), source="OpenAlex"
         )
         save_citation_edges(url, [edge, edge])
+        update = OrgUpdate(
+            source="IRSF",
+            external_id="posts/1",
+            kind="post",
+            url="https://www.rettsyndrome.org/synthetic/",
+            title="Synthetic post",
+            text="Version one.",
+        )
+        save_org_updates(url, [update, update])
+        save_org_updates(url, [update.model_copy(update={"text": "Version two."})])
         with psycopg.connect(url) as conn:
+            self.assertEqual(
+                conn.execute("SELECT text FROM org_update ORDER BY id").fetchall(),
+                [("Version one.",), ("Version two.",)],
+            )
             self.assertEqual(
                 conn.execute("SELECT body_path, params FROM raw_response").fetchall(),
                 [(entry.body_path, {"query.term": "rett"})],

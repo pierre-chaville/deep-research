@@ -123,9 +123,10 @@ Each connector is a fetch function plus a pure `parse(raw) -> list[SourceRecord]
 | Europe PMC | `search` with `cursorMark`; `references`, `citations`, `fullTextXML` | `FIRST_IDATE` window | Main OA full-text source; covers some preprints |
 | OpenAlex | `referenced_works`, `cites:` filter, cursor paging | — | Primary citation-graph source; Semantic Scholar optional *(D5)* |
 | ClinicalTrials.gov v2 | `query.cond` / `query.term`, `pageToken` | `LastUpdatePostDate` range | Full-record snapshot of every tracked NCT for diffing |
-| CTIS | Verify the public portal route at implementation time; fall back to importing manually downloaded exports | export date | Freshness reported in every digest *(D6)* |
+| CTIS | JSON API behind the public portal: POST `ctis-public-api/search` by medical condition, GET `retrieve/<EU CT number>` for the full record | `decisionDate` / record diff | Undocumented API: a shape change is a source failure *(D6)* |
 | bioRxiv / medRxiv | `details/{server}/{from}/{to}/{cursor}` filtered by category and Rett terms | posted-date window | Versions kept; published-DOI link reconciles preprint and paper |
-| RSRT, IRSF news | Source-specific HTML parsers | page content hash | Scraping approved *(D7)*; `robots.txt` and the polite rate still apply |
+| RSRT | Sitemap as change feed (`lastmod`) for news, press releases and the cures roadmap; article HTML reduced to text | sitemap `lastmod` + content hash | Scraping approved *(D7)*; ≤1 request / 5 s |
+| IRSF | WordPress REST API: posts (with text), research projects and trial listings (title, dates, categories only) | `modified_after` + content hash | Stored as `org_update`, never as evidence *(D7)* |
 | IRSF Natural History Study | `rett import irsf-nhs <file>`: local import only | file hash | Separate schema, access-controlled, no LLM, no external calls |
 
 ## 6. Module B: deterministic extraction pipeline
@@ -314,7 +315,7 @@ Each increment ends with passing tests and `ruff check`. Refactors that only mov
    - Split `HttpGateway` and `archive.py` out of `Sources.get`; split the connectors into `sources/` (move-only commit).
    - Add the raw archive and cache modes, the per-source policy and the tracer.
    - Migrations 003–005: archive, identity schemes, `citation_edge`, snapshot fixes.
-   - Add the OpenAlex, bioRxiv and ClinicalTrials.gov full-record connectors. CTIS, RSRT and IRSF follow after D6 and D7.
+   - Add the OpenAlex, bioRxiv and ClinicalTrials.gov full-record connectors. CTIS, RSRT and IRSF were added once D6 and D7 were settled.
    - Tests: parsing fixtures, failures that become coverage gaps, missing fields that stay `None`, and replay determinism.
 2. **Module B:**
    - `SourceRecord` / `StudyExtraction` split, with the frontend updated.
@@ -338,7 +339,7 @@ Each increment ends with passing tests and `ruff check`. Refactors that only mov
 | D3 | Embedding backend | OpenRouter embedding API with `google/gemini-embedding-001`. Storage dimension to confirm in increment 2 (§4.1). |
 | D4 | Raw archive location | Gzipped files on disk (`data/raw/`) indexed in PostgreSQL. |
 | D5 | Citation graph sources | OpenAlex + Europe PMC. Semantic Scholar only if coverage gaps appear. |
-| D6 | CTIS access | Check the public portal and API in increment 1. Until then, import manual exports with freshness reported. |
+| D6 | CTIS access | Checked in increment 1: the portal's JSON API serves search and full records, so no manual export is needed. It is undocumented and may change. |
 | D7 | RSRT and IRSF scraping | Approved. Connectors still honor `robots.txt`, a ≤1 request / 5 s rate and content-hash change detection (§5). |
 | D8 | `Study` split | Accepted: `SourceRecord` / `StudyExtraction` in increment 2, with matching frontend updates. |
 | D9 | Default budgets | §8.4 defaults, tuned later from eval traces. Escalation runs keep their smaller preset (§8.6). |

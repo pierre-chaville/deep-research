@@ -10,7 +10,7 @@ import hashlib
 import json
 import os
 import tempfile
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -21,6 +21,8 @@ from .database import ROOT, setting
 MODES = ("off", "live", "read-through", "replay")
 # Never part of a cache key, an index file or a trace: credentials and contact details.
 SECRET_PARAMS = frozenset({"api_key", "mailto", "email"})
+# Response headers that carry data (paging totals) and must survive replay.
+KEPT_HEADERS = ("x-wp-total", "x-wp-totalpages")
 
 
 class ArchiveMiss(httpx.RequestError):
@@ -40,6 +42,7 @@ class ArchiveEntry:
     bytes: int
     method: str = "GET"
     request_body: dict | None = None  # JSON body of a POST request, part of the request key
+    headers: dict[str, str] = field(default_factory=dict)  # KEPT_HEADERS present in the response
 
     @property
     def body_path(self) -> str:
@@ -103,6 +106,9 @@ class Archive:
             bytes=len(body),
             method=method.upper(),
             request_body=request_body,
+            headers={
+                name: response.headers[name] for name in KEPT_HEADERS if name in response.headers
+            },
         )
         body_file = self.root / entry.body_path
         if not body_file.exists():
@@ -113,7 +119,9 @@ class Archive:
 
     @staticmethod
     def replayed(entry: ArchiveEntry, body: bytes) -> httpx.Response:
-        headers = {"content-type": entry.content_type} if entry.content_type else {}
+        headers = dict(entry.headers)
+        if entry.content_type:
+            headers["content-type"] = entry.content_type
         request = httpx.Request(entry.method, entry.url, params=entry.params)
         return httpx.Response(entry.status, content=body, headers=headers, request=request)
 

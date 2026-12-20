@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, model_validator
@@ -236,3 +237,22 @@ class CitationResult(Record):
     unresolved: int = Field(
         default=0, description="Reported edges skipped because the work had no usable identifier."
     )
+
+
+class OrgUpdate(Record):
+    """A page from a research organization's site: news, programs or project listings.
+
+    These are organization communications, not peer-reviewed evidence.
+    """
+
+    source: Literal["RSRT", "IRSF"]
+    external_id: str = Field(min_length=1, description="Page path or WordPress type and ID.")
+    kind: Literal[
+        "news", "press_release", "research_program", "post", "research_project", "trial_listing"
+    ]
+    url: HttpUrl
+    title: str = Field(min_length=1)
+    published: datetime | None = Field(default=None, description="Publication time if stated.")
+    modified: datetime | None = Field(default=None, description="Last modification if stated.")
+    categories: list[str] = Field(default_factory=list, description="Site categories as named.")
+    text: str | None = Field(default=None, description="Readable page text; None when empty.")

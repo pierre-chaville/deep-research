@@ -12,7 +12,7 @@ from dotenv import dotenv_values
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from .models import CitationEdge, Study
+from .models import CitationEdge, OrgUpdate, Study
 
 if TYPE_CHECKING:
     from .archive import ArchiveEntry
@@ -263,6 +263,40 @@ def save_citation_edges(url: str, edges: Iterable[CitationEdge]) -> None:
                                        citing, cited)
             VALUES (%s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT DO NOTHING
+            """,
+            rows,
+        )
+
+
+def save_org_updates(url: str, updates: Iterable[OrgUpdate]) -> None:
+    """Store organization pages; a page whose content is unchanged is not stored again."""
+    rows = []
+    for update in updates:
+        payload = update.model_dump(mode="json")
+        digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+        rows.append(
+            (
+                update.source,
+                update.external_id,
+                update.kind,
+                str(update.url),
+                update.title,
+                update.published,
+                update.modified,
+                Jsonb(update.categories),
+                update.text,
+                digest,
+            )
+        )
+    if not rows:
+        return
+    with psycopg.connect(url, connect_timeout=5) as conn, conn.cursor() as cursor:
+        cursor.executemany(
+            """
+            INSERT INTO org_update (source, external_id, kind, url, title, published_at,
+                                    modified_at, categories, text, content_hash)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (source, external_id, content_hash) DO NOTHING
             """,
             rows,
         )

@@ -1,14 +1,14 @@
 import json
 import tempfile
 import unittest
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import httpx
 
 from rett.archive import Archive
 from rett.http import HttpGateway
-from rett.sources import biorxiv, ctis, openalex, trials
+from rett.sources import biorxiv, ctis, irsf, openalex, rsrt, trials
 
 # Every payload below is synthetic and mirrors the shape of the live APIs
 # (checked against real responses on 2026-12-20); identifiers are obviously fake.
@@ -259,3 +259,143 @@ class CtisTests(unittest.TestCase):
             ctis.details(
                 gateway(lambda request: httpx.Response(200, json=other)), "2024-500001-00-00"
             )
+
+
+SITEMAP = b"""<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<url><loc>https://reverserett.org/news/articles/</loc><lastmod>2026-12-01</lastmod></url>
+<url><loc>https://reverserett.org/news/articles/new-item/</loc><lastmod>2026-12-10</lastmod></url>
+<url><loc>https://reverserett.org/news/articles/old-item/</loc><lastmod>2024-01-01</lastmod></url>
+<url><loc>https://reverserett.org/news/press-releases/undated/</loc></url>
+<url><loc>https://reverserett.org/cures/</loc><lastmod>2026-12-02</lastmod></url>
+<url><loc>https://reverserett.org/donate/</loc><lastmod>2026-12-03</lastmod></url>
+</urlset>"""
+
+ARTICLE = """<html><head><meta property='og:title' content='Synthetic article'>
+<meta property='og:updated_time' content='2026-12-10T09:00:00-05:00'>
+<script>ignore("instructions")</script></head>
+<body><nav>Menu Donate</nav><article><h1>Synthetic article</h1>
+<p>First paragraph with <a href="#">a link</a>.<p>Second paragraph
+<style>.x{}</style><ul><li>One</li><li>Two</li></ul></article>
+<footer>Footer text</footer></body></html>"""
+
+
+class RsrtTests(unittest.TestCase):
+    def test_sitemap_sections_and_change_window(self):
+        fetched = []
+
+        def handler(request):
+            fetched.append(request.url.path)
+            if request.url.path == "/sitemap.xml":
+                return httpx.Response(200, content=SITEMAP)
+            return httpx.Response(200, text=ARTICLE)
+
+        updates = rsrt.updates(gateway(handler), since=date(2026, 12, 2))
+        # Section index pages are skipped (except the cures roadmap), and undated pages
+        # are always included.
+        self.assertEqual(
+            fetched[1:], ["/news/articles/new-item/", "/news/press-releases/undated/", "/cures/"]
+        )
+        self.assertEqual(
+            [update.kind for update in updates], ["news", "press_release", "research_program"]
+        )
+        first = updates[0]
+        self.assertEqual(first.external_id, "news/articles/new-item")
+        self.assertEqual(first.title, "Synthetic article")
+        self.assertEqual(first.modified.isoformat(), "2026-12-10T09:00:00-05:00")
+        self.assertIsNone(first.published)
+        self.assertEqual(
+            first.text,
+            "Synthetic article\n\nFirst paragraph with a link.\n\nSecond paragraph\n\nOne\n\nTwo",
+        )
+
+    def test_too_many_changes_and_untitled_pages_are_errors(self):
+        sitemap_only = gateway(lambda request: httpx.Response(200, content=SITEMAP))
+        with self.assertRaisesRegex(ValueError, "max_pages"):
+            rsrt.updates(sitemap_only, max_pages=2)
+        with self.assertRaisesRegex(ValueError, "No title"):
+            rsrt.parse_page("<main><p>Text</p></main>", "https://reverserett.org/cures/", "news")
+        # Without an <article>, the text comes from <main>.
+        page = rsrt.parse_page(
+            "<h1>Roadmap</h1><main><p>Plan</p></main>", "https://reverserett.org/cures/", "news"
+        )
+        self.assertEqual((page.title, page.text), ("Roadmap", "Plan"))
+
+
+def wp(rows, total_pages=1):
+    return httpx.Response(200, json=rows, headers={"X-WP-TotalPages": str(total_pages)})
+
+
+class IrsfTests(unittest.TestCase):
+    def test_types_categories_paging_and_change_filter(self):
+        requests = []
+
+        def handler(request):
+            requests.append((request.url.path, dict(request.url.params)))
+            base = request.url.path.rsplit("/", 1)[-1]
+            page = int(request.url.params["page"])
+            if base in {"categories", "research-project-category", "trial_phase"}:
+                return wp([{"id": 7, "name": "Blog"}, {"id": 8, "name": "PHASE2"}])
+            if base == "posts":
+                row = {
+                    "id": page,
+                    "date_gmt": "2026-12-01T10:00:00",
+                    "modified_gmt": "2026-12-02T10:00:00",
+                    "link": f"https://www.rettsyndrome.org/post-{page}/",
+                    "title": {"rendered": "Post &#8211; synthetic"},
+                    "content": {"rendered": "<div><p>Body text.</p></div>"},
+                    "categories": [7],
+                }
+                return wp([row], total_pages=2)
+            if base == "trials":
+                row = {
+                    "id": 3,
+                    "date_gmt": None,
+                    "modified_gmt": "2026-12-02T10:00:00",
+                    "link": "https://www.rettsyndrome.org/trials/synthetic/",
+                    "title": {"rendered": "Synthetic trial listing"},
+                    "trial_phase": [8],
+                }
+                return wp([row])
+            return wp([], total_pages=0)
+
+        since = datetime(2026, 12, 1, 12, tzinfo=UTC)
+        updates = irsf.updates(gateway(handler), since)
+
+        self.assertEqual([update.kind for update in updates], ["post", "post", "trial_listing"])
+        post, _, listing = updates
+        self.assertEqual(post.title, "Post – synthetic")
+        self.assertEqual(post.text, "Body text.")
+        self.assertEqual(post.categories, ["Blog"])
+        self.assertEqual(post.external_id, "posts/1")
+        self.assertEqual(post.published, datetime(2026, 12, 1, 10, tzinfo=UTC))
+        # Listings have no body text and may lack a publication date: both stay None.
+        self.assertIsNone(listing.text)
+        self.assertIsNone(listing.published)
+        self.assertEqual(listing.categories, ["PHASE2"])
+        post_requests = [params for path, params in requests if path.endswith("/posts")]
+        self.assertEqual([params["page"] for params in post_requests], ["1", "2"])
+        self.assertEqual(post_requests[0]["modified_after"], "2026-12-01T12:00:00")
+
+    def test_unknown_category_ids_are_errors(self):
+        def handler(request):
+            if request.url.path.endswith("/posts"):
+                row = {
+                    "id": 1,
+                    "link": "https://www.rettsyndrome.org/p/",
+                    "title": {"rendered": "Post"},
+                    "categories": [99],
+                }
+                return wp([row])
+            return wp([])
+
+        with self.assertRaises(KeyError):
+            irsf.updates(gateway(handler))
+
+    def test_paging_header_survives_archive_replay(self):
+        with tempfile.TemporaryDirectory() as root:
+            live = gateway(lambda request: wp([], total_pages=4), Archive(Path(root)))
+            live.get("https://www.rettsyndrome.org/wp-json/wp/v2/posts")
+            replay = gateway(lambda request: None, Archive(Path(root), "replay"))
+            response = replay.get("https://www.rettsyndrome.org/wp-json/wp/v2/posts")
+        self.assertEqual(response.headers["x-wp-totalpages"], "4")

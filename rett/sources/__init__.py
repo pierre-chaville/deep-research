@@ -1,11 +1,11 @@
-from datetime import date
+from datetime import date, datetime
 
 import httpx
 
 from ..archive import Archive
 from ..http import NCBI_WITH_KEY, POLICIES, HttpGateway
 from ..telemetry import Tracer
-from . import biorxiv, ctis, europepmc, openalex, pubmed, trials
+from . import biorxiv, ctis, europepmc, irsf, openalex, pubmed, rsrt, trials
 
 
 class Sources:
@@ -56,3 +56,9 @@ class Sources:
 
     def ctis_details(self, ct_number: str) -> dict:
         return ctis.details(self.gateway, ct_number)
+
+    def rsrt_updates(self, since: date | None = None, max_pages: int = 50):
+        return rsrt.updates(self.gateway, since, max_pages)
+
+    def irsf_updates(self, since: datetime | None = None):
+        return irsf.updates(self.gateway, since)

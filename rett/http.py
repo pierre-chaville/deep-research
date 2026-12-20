@@ -26,6 +26,9 @@ POLICIES = {
     "api.biorxiv.org": Policy(min_interval=1.0),
     # CTIS public portal API: undocumented, so stay slow.
     "euclinicaltrials.eu": Policy(min_interval=1.0),
+    # Organization sites: at most one request every 5 s (IRSF robots.txt asks for 3 s).
+    "reverserett.org": Policy(min_interval=5.0),
+    "www.rettsyndrome.org": Policy(min_interval=5.0),
 }
 
 NCBI_WITH_KEY = {"eutils.ncbi.nlm.nih.gov": Policy(min_interval=0.1)}
