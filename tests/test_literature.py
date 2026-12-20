@@ -43,9 +43,15 @@ def source_response(request):
             },
         )
     if request.url.path.endswith("/references"):
-        return httpx.Response(200, json={"referenceList": {"reference": [{"id": "2"}]}})
+        rows = [
+            {"source": "MED", "id": "2", "title": "Reference"},
+            {"source": "PMC", "id": "PMC4"},
+            {"citationType": "BOOK", "title": "Reference without an identifier"},
+        ]
+        return httpx.Response(200, json={"hitCount": 3, "referenceList": {"reference": rows}})
     if request.url.path.endswith("/citations"):
-        return httpx.Response(200, json={"citationList": {"citation": [{"id": "3"}]}})
+        rows = [{"source": "MED", "id": "3"}, {"source": "PPR", "id": "PPR5"}]
+        return httpx.Response(200, json={"hitCount": 30, "citationList": {"citation": rows}})
     return httpx.Response(200, json={"studies": []})
 
 
@@ -97,8 +103,38 @@ class LiteratureTests(unittest.TestCase):
     def test_citation_directions(self):
         with httpx.Client(transport=httpx.MockTransport(source_response)) as upstream:
             sources = Sources(upstream)
-            self.assertIn("referenceList", sources.citations("1", "references"))
-            self.assertIn("citationList", sources.citations("1", "citations"))
+            references = sources.citations("1", "references")
+            citations = sources.citations("1", "citations")
+        self.assertEqual(
+            [(edge.citing.pmid, edge.cited.key()) for edge in references.edges],
+            [("1", ("pmid", "2")), ("1", ("pmcid", "pmc4"))],
+        )
+        self.assertEqual(references.edges[0].cited.title, "Reference")
+        self.assertEqual((references.unresolved, references.truncated), (1, False))
+        self.assertEqual(
+            [edge.citing.key() for edge in citations.edges],
+            [("pmid", "3"), ("europepmc", "ppr:ppr5")],
+        )
+        self.assertTrue(all(edge.cited.pmid == "1" for edge in citations.edges))
+        # One synthetic page holds 2 of the 30 reported citations: the rest are reported missing.
+        self.assertEqual((citations.total, citations.truncated), (30, True))
+
+    def test_ncbi_api_key_is_sent_and_speeds_up_the_ncbi_policy(self):
+        keys = []
+
+        def handler(request):
+            keys.append(request.url.params.get("api_key"))
+            return source_response(request)
+
+        with httpx.Client(transport=httpx.MockTransport(handler)) as upstream:
+            keyed = Sources(upstream, ncbi_api_key="synthetic-key")
+            keyed.pubmed(QUERY)
+            self.assertEqual(keys, ["synthetic-key", "synthetic-key"])
+            policy = keyed.gateway.policies["eutils.ncbi.nlm.nih.gov"]
+            self.assertEqual(policy.min_interval, 0.1)
+            self.assertEqual(
+                Sources(upstream).gateway.policies["eutils.ncbi.nlm.nih.gov"].min_interval, 0.34
+            )
 
     def test_api_persists_each_source_record_before_display_deduplication(self):
         upstream = httpx.Client(transport=httpx.MockTransport(source_response))

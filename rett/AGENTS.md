@@ -31,6 +31,7 @@ Keep this split when adding features. A new external source is a new module in `
 - The caller creates and owns the `httpx.Client` (currently `api.py`, with `timeout=12`). Connectors receive it and do not create their own.
 - Connectors raise on bad upstream data (`KeyError`, `ValueError`, `ValidationError`, `ElementTree.ParseError`, `httpx.HTTPError`). `api.search` catches exactly these per source and reports the source in `unavailable_sources`. It returns 502 only when every requested source failed. If you add exception types, keep the list specific; never use a bare `except`.
 - Validate path parameters before putting them in URLs, as `citations` and `full_text` do.
+- Credentials reach connectors through `Sources` arguments (`ncbi_api_key`, `openalex_api_key`); callers read them with `setting()`. A key may also change the host policy, as `http.NCBI_WITH_KEY` does.
 - Paginating connectors stop at an explicit page cap and raise with a "narrow it" message instead of truncating silently. When a source cannot return everything (OpenAlex cursor paging needs an API key), return the reported total and a `truncated` flag, as `openalex.CitationResult` does.
 - Upstream API references are linked in [ARCHITECTURE.md](../ARCHITECTURE.md#source-connectors).
 

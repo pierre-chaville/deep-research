@@ -18,13 +18,15 @@ class Policy:
 
 
 POLICIES = {
-    # NCBI allows 3 requests/s without an API key.
+    # NCBI allows 3 requests/s without an API key (10/s with one: see NCBI_WITH_KEY).
     "eutils.ncbi.nlm.nih.gov": Policy(min_interval=0.34),
     # OpenAlex allows 10 requests/s without a key; stay well below to spare the daily budget.
     "api.openalex.org": Policy(min_interval=0.2),
     # bioRxiv publishes no limit; be polite.
     "api.biorxiv.org": Policy(min_interval=1.0),
 }
+
+NCBI_WITH_KEY = {"eutils.ncbi.nlm.nih.gov": Policy(min_interval=0.1)}
 
 
 class HttpGateway:

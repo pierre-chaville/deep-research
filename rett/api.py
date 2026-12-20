@@ -13,6 +13,7 @@ from .database import (
     latest_extraction,
     save_raw_responses,
     save_studies,
+    setting,
     study_identifiers,
     urls_with_extractions,
 )
@@ -62,7 +63,7 @@ def search(
     except ValueError as error:
         raise HTTPException(500, str(error)) from None
     with httpx.Client(timeout=12) as client:
-        sources = Sources(client, archive)
+        sources = Sources(client, archive, ncbi_api_key=setting("NCBI_API_KEY"))
         connectors = {
             "pubmed": ("PubMed", sources.pubmed),
             "europe-pmc": ("Europe PMC", sources.europe_pmc),

@@ -201,16 +201,20 @@ class WorkRef(Record):
     pmcid: str | None = Field(default=None, description="PubMed Central ID with the PMC prefix.")
     doi: str | None = Field(default=None, description="DOI without the resolver URL.")
     openalex: str | None = Field(default=None, description="OpenAlex work ID such as W123.")
+    europepmc: str | None = Field(
+        default=None,
+        description="Europe PMC source and ID for records without a PMID or PMCID, e.g. PPR:PPR1.",
+    )
 
     @model_validator(mode="after")
     def require_identifier(self):
-        if not (self.pmid or self.pmcid or self.doi or self.openalex):
-            raise ValueError("WorkRef requires a PMID, PMCID, DOI, or OpenAlex ID")
+        if not (self.pmid or self.pmcid or self.doi or self.openalex or self.europepmc):
+            raise ValueError("WorkRef requires a PMID, PMCID, DOI, OpenAlex or Europe PMC ID")
         return self
 
     def key(self) -> tuple[str, str]:
         """Canonical (scheme, identifier) used to store graph edges, lowercased."""
-        for scheme in ("pmid", "doi", "pmcid", "openalex"):
+        for scheme in ("pmid", "doi", "pmcid", "openalex", "europepmc"):
             if value := getattr(self, scheme):
                 return scheme, value.lower()
         raise ValueError("WorkRef has no identifier")
@@ -221,4 +225,14 @@ class CitationEdge(Record):
     cited: WorkRef
     source: Literal["OpenAlex", "Europe PMC"] = Field(
         description="Citation graph source that reported the edge."
+    )
+
+
+class CitationResult(Record):
+    work: WorkRef
+    edges: list[CitationEdge]
+    total: int = Field(description="Edges the source reports for this work and direction.")
+    truncated: bool = Field(description="True when fewer edges were returned than reported.")
+    unresolved: int = Field(
+        default=0, description="Reported edges skipped because the work had no usable identifier."
     )

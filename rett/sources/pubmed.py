@@ -6,7 +6,10 @@ from ..models import Study
 PUBMED = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
 
 
-def search(gateway: HttpGateway, query: str, limit: int = 12) -> list[Study]:
+def search(
+    gateway: HttpGateway, query: str, limit: int = 12, api_key: str | None = None
+) -> list[Study]:
+    auth = {"api_key": api_key} if api_key else {}
     ids = gateway.get(
         f"{PUBMED}/esearch.fcgi",
         {
@@ -14,6 +17,7 @@ def search(gateway: HttpGateway, query: str, limit: int = 12) -> list[Study]:
             "term": query,
             "retmode": "json",
             "retmax": limit,
+            **auth,
         },
     ).json()["esearchresult"]["idlist"]
     if not ids:
@@ -25,6 +29,7 @@ def search(gateway: HttpGateway, query: str, limit: int = 12) -> list[Study]:
                 "db": "pubmed",
                 "id": ",".join(ids),
                 "retmode": "xml",
+                **auth,
             },
         ).content
     )

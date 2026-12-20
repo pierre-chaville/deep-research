@@ -3,7 +3,7 @@ from datetime import date
 import httpx
 
 from ..archive import Archive
-from ..http import HttpGateway
+from ..http import NCBI_WITH_KEY, POLICIES, HttpGateway
 from ..telemetry import Tracer
 from . import biorxiv, europepmc, openalex, pubmed, trials
 
@@ -17,18 +17,21 @@ class Sources:
         archive: Archive | None = None,
         tracer: Tracer | None = None,
         openalex_api_key: str | None = None,
+        ncbi_api_key: str | None = None,
     ):
-        self.gateway = HttpGateway(client, archive, tracer)
+        policies = POLICIES | NCBI_WITH_KEY if ncbi_api_key else POLICIES
+        self.gateway = HttpGateway(client, archive, tracer, policies)
         self.openalex_api_key = openalex_api_key
+        self.ncbi_api_key = ncbi_api_key
 
     def pubmed(self, query, limit=12):
-        return pubmed.search(self.gateway, query, limit)
+        return pubmed.search(self.gateway, query, limit, self.ncbi_api_key)
 
     def europe_pmc(self, query, limit=12):
         return europepmc.search(self.gateway, query, limit)
 
-    def citations(self, pmid, direction, page=1):
-        return europepmc.citations(self.gateway, pmid, direction, page)
+    def citations(self, pmid, direction, limit=100):
+        return europepmc.citations(self.gateway, pmid, direction, limit)
 
     def full_text(self, pmcid):
         return europepmc.full_text(self.gateway, pmcid)

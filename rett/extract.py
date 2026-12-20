@@ -50,7 +50,7 @@ def main() -> None:
         parser.error(str(error))
     try:
         with httpx.Client(timeout=12) as client:
-            sources = Sources(client, archive)
+            sources = Sources(client, archive, ncbi_api_key=setting("NCBI_API_KEY"))
             if args.pmcid:
                 passages.extend(
                     full_text_passages(sources.full_text(args.pmcid), study, args.pmcid)

@@ -7,19 +7,12 @@ beyond one page are reported as truncated instead of being silently dropped.
 import re
 
 from ..http import HttpGateway
-from ..models import CitationEdge, Record, WorkRef
+from ..models import CitationEdge, CitationResult, WorkRef
 
 OPENALEX = "https://api.openalex.org"
 FIELDS = "id,doi,ids,title"
 PAGE = 100  # OpenAlex per_page and OR-filter maximum
 IDENTIFIER = re.compile(r"^(pmid:\d+|pmcid:PMC\d+|doi:10\.\S+|W\d+)$", re.IGNORECASE)
-
-
-class CitationResult(Record):
-    work: WorkRef
-    edges: list[CitationEdge]
-    total: int  # edges the source reports for this work and direction
-    truncated: bool  # True when fewer edges were returned than the source reports
 
 
 def citations(

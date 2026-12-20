@@ -1,7 +1,9 @@
 from ..http import HttpGateway
-from ..models import Study
+from ..models import CitationEdge, CitationResult, Study, WorkRef
 
 EUROPE_PMC = "https://www.ebi.ac.uk/europepmc/webservices/rest"
+PAGE = 25
+LISTS = {"references": ("referenceList", "reference"), "citations": ("citationList", "citation")}
 
 
 def search(gateway: HttpGateway, query: str, limit: int = 12) -> list[Study]:
@@ -33,17 +35,53 @@ def parse_search(payload: dict) -> list[Study]:
     ]
 
 
-def citations(gateway: HttpGateway, pmid: str, direction: str, page: int = 1) -> dict:
+def citations(
+    gateway: HttpGateway, pmid: str, direction: str, limit: int = 100, max_pages: int = 40
+) -> CitationResult:
+    """`references` (works cited by) or `citations` (works citing) for one PubMed record."""
     if direction not in {"references", "citations"} or not pmid.isdecimal():
         raise ValueError("Expected a numeric PMID and a citation direction")
-    return gateway.get(
-        f"{EUROPE_PMC}/MED/{pmid}/{direction}",
-        {
-            "format": "json",
-            "page": page,
-            "pageSize": 25,
-        },
-    ).json()
+    work = WorkRef(pmid=pmid)
+    list_key, row_key = LISTS[direction]
+    edges, unresolved, total = [], 0, 0
+    for page in range(1, max_pages + 1):
+        payload = gateway.get(
+            f"{EUROPE_PMC}/MED/{pmid}/{direction}",
+            {"format": "json", "page": page, "pageSize": PAGE},
+        ).json()
+        total = payload["hitCount"]
+        rows = (payload.get(list_key) or {}).get(row_key, [])
+        for row in rows:
+            if (ref := work_ref(row)) is None:
+                unresolved += 1
+            elif direction == "references":
+                edges.append(CitationEdge(citing=work, cited=ref, source="Europe PMC"))
+            else:
+                edges.append(CitationEdge(citing=ref, cited=work, source="Europe PMC"))
+        if len(rows) < PAGE or len(edges) + unresolved >= min(limit, total):
+            break
+    edges = edges[:limit]
+    return CitationResult(
+        work=work,
+        edges=edges,
+        total=total,
+        truncated=len(edges) + unresolved < total,
+        unresolved=unresolved,
+    )
+
+
+def work_ref(row: dict) -> WorkRef | None:
+    """Identifiers of a reference or citation row; None when it has no usable identifier."""
+    source, row_id = row.get("source"), row.get("id")
+    title = row.get("title") or None
+    doi = row.get("doi") or None
+    if source == "MED" and row_id and row_id.isdecimal():
+        return WorkRef(title=title, pmid=row_id, doi=doi)
+    if source == "PMC" and row_id:
+        return WorkRef(title=title, pmcid=row_id, doi=doi)
+    if source and row_id:
+        return WorkRef(title=title, doi=doi, europepmc=f"{source}:{row_id}")
+    return WorkRef(title=title, doi=doi) if doi else None
 
 
 def full_text(gateway: HttpGateway, pmcid: str) -> str:
