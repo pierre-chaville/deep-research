@@ -39,6 +39,8 @@ Keep this split when adding features. A new external source is a new module in `
 - Use raw SQL with psycopg parameters (`%s` / `%(name)s`) and `psycopg.sql.Identifier` for identifiers. Never build SQL from strings.
 - Writes that reconcile study IDs, and migrations, take `pg_advisory_xact_lock(WRITE_LOCK)` inside the transaction. New writers that touch `study` or `study_identifier` must take the same lock.
 - Writes are idempotent. Snapshots deduplicate on `(source, external_id, content_hash)`, and identifiers are lowercased in `study_identifiers`. Preserve both properties.
+- Identifier schemes in `study_identifier` are `pmid`, `doi`, `nct` and `euct` (`trial_scheme`). Snapshots store the source's native ID in `external_id` (`external_id()`).
+- `raw_response` indexes the archived bodies (`save_raw_responses`); the bodies stay on disk. `citation_edge` stores edges keyed by `WorkRef.key()`, so cited works need not be saved studies; resolve them by joining `study_identifier`. The legacy `citation` table is unused by new code.
 - The API saves every discovered record, including duplicates across sources. Deduplication is for display only (see `test_api_persists_each_source_record_before_display_deduplication`).
 - **Migrations** are numbered SQL files in `migrations/`: `NNN_<snake_case_name>.sql`, three digits, the next unused number, applied in numeric order.
   - Never edit, renumber or delete a migration once it is committed. Fix mistakes with a new migration.

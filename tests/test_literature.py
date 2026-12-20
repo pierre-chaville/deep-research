@@ -107,6 +107,7 @@ class LiteratureTests(unittest.TestCase):
             patch("rett.api.httpx.Client", return_value=upstream),
             patch("rett.api.database_url", return_value="test-connection"),
             patch("rett.api.save_studies") as save,
+            patch("rett.api.save_raw_responses") as save_raw,
             patch(
                 "rett.api.urls_with_extractions",
                 return_value=["https://pubmed.ncbi.nlm.nih.gov/1/"],
@@ -117,6 +118,10 @@ class LiteratureTests(unittest.TestCase):
         url, records = save.call_args.args
         self.assertEqual(url, "test-connection")
         self.assertEqual([record.source for record in records], ["PubMed", "Europe PMC"])
+        raw_url, entries = save_raw.call_args.args
+        self.assertEqual(raw_url, "test-connection")
+        # esearch, efetch, Europe PMC search and ClinicalTrials.gov search were archived.
+        self.assertEqual(len(entries), 4)
         availability.assert_called_once_with(url, ["https://pubmed.ncbi.nlm.nih.gov/1/"])
         self.assertEqual(response.json()["extraction_urls"], ["https://pubmed.ncbi.nlm.nih.gov/1/"])
 
@@ -127,6 +132,7 @@ class LiteratureTests(unittest.TestCase):
             patch("rett.api.httpx.Client", return_value=upstream),
             patch("rett.api.database_url", return_value="test-connection"),
             patch("rett.api.save_studies"),
+            patch("rett.api.save_raw_responses"),
             patch("rett.api.urls_with_extractions", side_effect=psycopg.errors.UndefinedTable),
         ):
             response = browser.get("/api/literature", params={"q": QUERY})

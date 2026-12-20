@@ -191,3 +191,34 @@ class Study(Record):
         if not (self.pmid or self.doi or self.trial_id):
             raise ValueError("Study requires a PMID, DOI, or trial ID")
         return self
+
+
+class WorkRef(Record):
+    """Identifiers of a work seen in a citation graph, which may not be a saved study yet."""
+
+    title: str | None = Field(default=None, description="Title as reported by the graph source.")
+    pmid: str | None = Field(default=None, description="PubMed identifier without prefix.")
+    pmcid: str | None = Field(default=None, description="PubMed Central ID with the PMC prefix.")
+    doi: str | None = Field(default=None, description="DOI without the resolver URL.")
+    openalex: str | None = Field(default=None, description="OpenAlex work ID such as W123.")
+
+    @model_validator(mode="after")
+    def require_identifier(self):
+        if not (self.pmid or self.pmcid or self.doi or self.openalex):
+            raise ValueError("WorkRef requires a PMID, PMCID, DOI, or OpenAlex ID")
+        return self
+
+    def key(self) -> tuple[str, str]:
+        """Canonical (scheme, identifier) used to store graph edges, lowercased."""
+        for scheme in ("pmid", "doi", "pmcid", "openalex"):
+            if value := getattr(self, scheme):
+                return scheme, value.lower()
+        raise ValueError("WorkRef has no identifier")
+
+
+class CitationEdge(Record):
+    citing: WorkRef
+    cited: WorkRef
+    source: Literal["OpenAlex", "Europe PMC"] = Field(
+        description="Citation graph source that reported the edge."
+    )

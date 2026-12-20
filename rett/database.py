@@ -1,14 +1,21 @@
 import hashlib
 import json
 import os
+import re
+from collections.abc import Iterable
+from dataclasses import asdict
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import psycopg
 from dotenv import dotenv_values
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from .models import Study
+from .models import CitationEdge, Study
+
+if TYPE_CHECKING:
+    from .archive import ArchiveEntry
 
 ROOT = Path(__file__).resolve().parents[1]
 # Use the same lock for migrations and all writers that reconcile study IDs.
@@ -32,10 +39,29 @@ def study_identifiers(study: Study) -> set[tuple[str, str]]:
         for kind, value in [
             ("pmid", study.pmid),
             ("doi", study.doi),
-            ("trial", study.trial_id),
+            (trial_scheme(study.trial_id), study.trial_id),
         ]
         if value
     }
+
+
+def trial_scheme(trial_id: str | None) -> str:
+    return "nct" if trial_id and re.fullmatch(r"NCT\d{8}", trial_id, re.IGNORECASE) else "euct"
+
+
+EUROPE_PMC_ARTICLE = "https://europepmc.org/article/"
+
+
+def external_id(study: Study) -> str:
+    """The source's native identifier for a record, falling back to its URL."""
+    url = str(study.url)
+    if study.source == "PubMed" and study.pmid:
+        return study.pmid
+    if study.source == "ClinicalTrials.gov" and study.trial_id:
+        return study.trial_id
+    if study.source == "Europe PMC" and url.startswith(EUROPE_PMC_ARTICLE):
+        return url.removeprefix(EUROPE_PMC_ARTICLE)
+    return url
 
 
 def migrate(url: str) -> None:
@@ -173,13 +199,59 @@ def _save_study(conn: psycopg.Connection, study: Study) -> None:
         ON CONFLICT (source, external_id, content_hash) DO NOTHING
         RETURNING id
         """,
-        (study_id, study.source, url, url, digest, Jsonb(payload)),
+        (study_id, study.source, external_id(study), url, digest, Jsonb(payload)),
     ).fetchone()
     if snapshot and study.abstract:
         locator = "Brief summary" if study.trial_id else "Abstract"
         conn.execute(
             "INSERT INTO evidence_passage (snapshot_id, locator, passage) VALUES (%s, %s, %s)",
             (snapshot[0], locator, study.abstract),
+        )
+
+
+def save_raw_responses(url: str, entries: Iterable["ArchiveEntry"]) -> None:
+    """Index archived response bodies. Re-saving the same request and body is a no-op."""
+    rows = [asdict(entry) | {"body_path": entry.body_path} for entry in entries]
+    if not rows:
+        return
+    with psycopg.connect(url, connect_timeout=5) as conn, conn.cursor() as cursor:
+        cursor.executemany(
+            """
+            INSERT INTO raw_response (request_key, body_sha256, source, url, params, status,
+                                      content_type, fetched_at, bytes, body_path)
+            VALUES (%(request_key)s, %(body_sha256)s, %(source)s, %(url)s, %(params)s,
+                    %(status)s, %(content_type)s, %(fetched_at)s, %(bytes)s, %(body_path)s)
+            ON CONFLICT (request_key, body_sha256) DO NOTHING
+            """,
+            [row | {"params": Jsonb(row["params"])} for row in rows],
+        )
+
+
+def save_citation_edges(url: str, edges: Iterable[CitationEdge]) -> None:
+    """Store citation edges idempotently; the first observation time is kept."""
+    rows = []
+    for edge in edges:
+        citing, cited = edge.citing.key(), edge.cited.key()
+        rows.append(
+            (
+                *citing,
+                *cited,
+                edge.source,
+                Jsonb(edge.citing.model_dump(mode="json", exclude_none=True)),
+                Jsonb(edge.cited.model_dump(mode="json", exclude_none=True)),
+            )
+        )
+    if not rows:
+        return
+    with psycopg.connect(url, connect_timeout=5) as conn, conn.cursor() as cursor:
+        cursor.executemany(
+            """
+            INSERT INTO citation_edge (citing_scheme, citing_id, cited_scheme, cited_id, source,
+                                       citing, cited)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT DO NOTHING
+            """,
+            rows,
         )
 
 

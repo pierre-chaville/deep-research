@@ -11,6 +11,7 @@ from .archive import configured_archive
 from .database import (
     database_url,
     latest_extraction,
+    save_raw_responses,
     save_studies,
     study_identifiers,
     urls_with_extractions,
@@ -91,6 +92,7 @@ def search(
     if discovered and (url := database_url()):
         try:
             save_studies(url, discovered)
+            save_raw_responses(url, sources.gateway.archived)
         except psycopg.Error:
             raise HTTPException(
                 503, "Could not save search results. Check the database setup."
