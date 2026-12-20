@@ -7,12 +7,13 @@ Python 3.13, FastAPI, Pydantic v2, httpx, and psycopg 3 against PostgreSQL with 
 | Module | Owns | Must not |
 | --- | --- | --- |
 | `models.py` | Pydantic schemas (`Record`, `Study`, `Population`, `Finding`, `Evidence`) | Do I/O |
-| `sources.py` | `Sources`: HTTP connectors that turn upstream payloads into `Study` objects | Touch the database or FastAPI |
+| `http.py` | `HttpGateway`: the only outbound HTTP path for sources (spacing, retries) | Parse payloads or touch the database |
+| `sources/` | One module per connector (`pubmed.py`, `europepmc.py`, `trials.py`): a fetch function using the gateway plus a pure `parse_*` function. `Sources` in `__init__.py` is the facade callers use | Touch the database or FastAPI |
 | `database.py` | Connection settings, migrations, writes (`save_studies`), identifier reconciliation | Call external APIs |
 | `api.py` | HTTP routes, request validation, mapping failures to HTTP responses | Contain parsing or SQL |
 | `migrate.py` | CLI wrapper around `database.migrate` | |
 
-Keep this split when adding features. A new external source belongs in `sources.py`, or in a new module that `api.py` calls the same way. Keep HTTP handling out of the connectors. If an application or service layer becomes necessary, for example for the research orchestrator or the watch job, add it as a separate module rather than growing `api.py`.
+Keep this split when adding features. A new external source is a new module in `sources/`, exposed through a `Sources` method. Keep HTTP handling out of the connectors. If an application or service layer becomes necessary, for example for the research orchestrator or the watch job, add it as a separate module rather than growing `api.py`.
 
 ## Models
 
@@ -24,7 +25,7 @@ Keep this split when adding features. A new external source belongs in `sources.
 
 ## External sources
 
-- Every request goes through `Sources.get`. It spaces requests to the same host by at least 0.4 s, retries 429/5xx and transport errors up to 3 times, and honors `Retry-After` up to 10 s. Do not call `client.get` directly.
+- Every request goes through `HttpGateway.get` (`Sources.gateway`). It spaces requests to the same host by at least 0.4 s, retries 429/5xx and transport errors up to 3 times, and honors `Retry-After` up to 10 s. Do not call `client.get` directly.
 - The caller creates and owns the `httpx.Client` (currently `api.py`, with `timeout=12`). Connectors receive it and do not create their own.
 - Connectors raise on bad upstream data (`KeyError`, `ValueError`, `ValidationError`, `ElementTree.ParseError`, `httpx.HTTPError`). `api.search` catches exactly these per source and reports the source in `unavailable_sources`. It returns 502 only when every requested source failed. If you add exception types, keep the list specific; never use a bare `except`.
 - Validate path parameters before putting them in URLs, as `citations` and `full_text` do.
