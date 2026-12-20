@@ -40,6 +40,8 @@ class IdentityTests(unittest.TestCase):
 
     def test_snapshots_use_native_external_ids(self):
         self.assertEqual(external_id(TRIAL), "NCT00000001")
+        ctis_trial = TRIAL.model_copy(update={"source": "CTIS", "trial_id": "2024-500001-00-00"})
+        self.assertEqual(external_id(ctis_trial), "2024-500001-00-00")
         pubmed = Study(
             title="Paper", source="PubMed", pmid="1", url="https://pubmed.ncbi.nlm.nih.gov/1/"
         )

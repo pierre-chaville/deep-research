@@ -70,6 +70,22 @@ class ArchiveTests(unittest.TestCase):
         # ArchiveMiss is an httpx.HTTPError, so callers report it as an unavailable source.
         self.assertTrue(issubclass(ArchiveMiss, httpx.HTTPError))
 
+    def test_post_bodies_are_part_of_the_key_and_replayed(self):
+        live = self.gateway("live", Upstream())
+        live.post(URL, {"page": 1})
+        self.assertEqual(live.archived[0].method, "POST")
+        self.assertEqual(live.archived[0].request_body, {"page": 1})
+        # A GET key is unchanged by POST support, and differs from the POST key.
+        self.assertEqual(request_key("GET", URL, None), request_key("GET", URL, {}))
+        self.assertNotEqual(
+            request_key("POST", URL, None, {"page": 1}), request_key("GET", URL, None)
+        )
+
+        replay = self.gateway("replay", Upstream())
+        self.assertEqual(replay.post(URL, {"page": 1}).json(), {"n": 1})
+        with self.assertRaises(ArchiveMiss):
+            replay.post(URL, {"page": 2})
+
     def test_read_through_refetches_after_ttl(self):
         self.gateway("live", Upstream()).get(URL)
 

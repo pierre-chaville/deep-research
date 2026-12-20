@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from datetime import date
@@ -7,7 +8,7 @@ import httpx
 
 from rett.archive import Archive
 from rett.http import HttpGateway
-from rett.sources import biorxiv, openalex, trials
+from rett.sources import biorxiv, ctis, openalex, trials
 
 # Every payload below is synthetic and mirrors the shape of the live APIs
 # (checked against real responses on 2026-12-20); identifiers are obviously fake.
@@ -212,4 +213,49 @@ class TrialRecordTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "pages"):
             trials.records(
                 gateway(lambda request: httpx.Response(200, json=endless)), "Rett", max_pages=3
+            )
+
+
+def ctis_row(number, **fields):
+    return {
+        "ctNumber": f"2024-50000{number}-00-00",
+        "ctTitle": f"Synthetic trial {number}",
+        "trialPhase": "Therapeutic exploratory (Phase II)",
+        "ageGroup": "18-64 years",
+        "gender": "Female",
+        "totalNumberEnrolled": "24",
+    } | fields
+
+
+class CtisTests(unittest.TestCase):
+    def test_search_posts_condition_and_pages(self):
+        bodies = []
+
+        def handler(request):
+            body = json.loads(request.content)
+            bodies.append(body)
+            page = body["pagination"]["page"]
+            rows = [ctis_row(page)] if page == 1 else [ctis_row(page, totalNumberEnrolled="")]
+            return httpx.Response(200, json={"pagination": {"nextPage": page == 1}, "data": rows})
+
+        studies = ctis.search(gateway(handler), "Rett syndrome")
+        self.assertEqual([body["pagination"]["page"] for body in bodies], [1, 2])
+        self.assertEqual(bodies[0]["searchCriteria"]["medicalCondition"], "Rett syndrome")
+        self.assertEqual(studies[0].trial_id, "2024-500001-00-00")
+        self.assertEqual(studies[0].source, "CTIS")
+        self.assertEqual(studies[0].population.sample_size, 24)
+        self.assertEqual(studies[0].population.sex, "Female")
+        # Missing or blank fields stay None.
+        self.assertIsNone(studies[1].population.sample_size)
+        self.assertIsNone(studies[0].abstract)
+
+    def test_rejects_malformed_numbers_and_mismatched_details(self):
+        with self.assertRaises(ValueError):
+            ctis.parse_row(ctis_row(1, ctNumber="NCT00000001"))
+        with self.assertRaises(ValueError):
+            ctis.details(gateway(lambda request: None), "../2024")
+        other = {"ctNumber": "2024-500009-00-00"}
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            ctis.details(
+                gateway(lambda request: httpx.Response(200, json=other)), "2024-500001-00-00"
             )

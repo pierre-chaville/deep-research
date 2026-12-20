@@ -57,7 +57,7 @@ def external_id(study: Study) -> str:
     url = str(study.url)
     if study.source == "PubMed" and study.pmid:
         return study.pmid
-    if study.source == "ClinicalTrials.gov" and study.trial_id:
+    if study.source in {"ClinicalTrials.gov", "CTIS"} and study.trial_id:
         return study.trial_id
     if study.source == "Europe PMC" and url.startswith(EUROPE_PMC_ARTICLE):
         return url.removeprefix(EUROPE_PMC_ARTICLE)
@@ -220,12 +220,23 @@ def save_raw_responses(url: str, entries: Iterable["ArchiveEntry"]) -> None:
         cursor.executemany(
             """
             INSERT INTO raw_response (request_key, body_sha256, source, url, params, status,
-                                      content_type, fetched_at, bytes, body_path)
+                                      content_type, fetched_at, bytes, body_path, method,
+                                      request_body)
             VALUES (%(request_key)s, %(body_sha256)s, %(source)s, %(url)s, %(params)s,
-                    %(status)s, %(content_type)s, %(fetched_at)s, %(bytes)s, %(body_path)s)
+                    %(status)s, %(content_type)s, %(fetched_at)s, %(bytes)s, %(body_path)s,
+                    %(method)s, %(request_body)s)
             ON CONFLICT (request_key, body_sha256) DO NOTHING
             """,
-            [row | {"params": Jsonb(row["params"])} for row in rows],
+            [
+                row
+                | {
+                    "params": Jsonb(row["params"]),
+                    "request_body": Jsonb(row["request_body"])
+                    if row["request_body"] is not None
+                    else None,
+                }
+                for row in rows
+            ],
         )
 
 

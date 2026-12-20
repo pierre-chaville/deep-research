@@ -38,6 +38,8 @@ class ArchiveEntry:
     fetched_at: str
     body_sha256: str
     bytes: int
+    method: str = "GET"
+    request_body: dict | None = None  # JSON body of a POST request, part of the request key
 
     @property
     def body_path(self) -> str:
@@ -50,8 +52,11 @@ def public_params(params: dict | None) -> dict[str, str]:
     }
 
 
-def request_key(method: str, url: str, params: dict | None) -> str:
-    material = json.dumps([method.upper(), url, public_params(params)], sort_keys=True)
+def request_key(method: str, url: str, params: dict | None, body: dict | None = None) -> str:
+    material = [method.upper(), url, public_params(params)]
+    if body is not None:  # GET keys stay as they were before POST support
+        material.append(body)
+    material = json.dumps(material, sort_keys=True)
     return hashlib.sha256(material.encode()).hexdigest()
 
 
@@ -77,11 +82,17 @@ class Archive:
         return entry, body
 
     def store(
-        self, source: str, method: str, url: str, params: dict | None, response: httpx.Response
+        self,
+        source: str,
+        method: str,
+        url: str,
+        params: dict | None,
+        response: httpx.Response,
+        request_body: dict | None = None,
     ) -> ArchiveEntry:
         body = response.content
         entry = ArchiveEntry(
-            request_key=request_key(method, url, params),
+            request_key=request_key(method, url, params, request_body),
             source=source,
             url=url,
             params=public_params(params),
@@ -90,6 +101,8 @@ class Archive:
             fetched_at=datetime.now(UTC).isoformat(),
             body_sha256=hashlib.sha256(body).hexdigest(),
             bytes=len(body),
+            method=method.upper(),
+            request_body=request_body,
         )
         body_file = self.root / entry.body_path
         if not body_file.exists():
@@ -101,7 +114,7 @@ class Archive:
     @staticmethod
     def replayed(entry: ArchiveEntry, body: bytes) -> httpx.Response:
         headers = {"content-type": entry.content_type} if entry.content_type else {}
-        request = httpx.Request("GET", entry.url, params=entry.params)
+        request = httpx.Request(entry.method, entry.url, params=entry.params)
         return httpx.Response(entry.status, content=body, headers=headers, request=request)
 
 

@@ -5,7 +5,7 @@ import httpx
 from ..archive import Archive
 from ..http import NCBI_WITH_KEY, POLICIES, HttpGateway
 from ..telemetry import Tracer
-from . import biorxiv, europepmc, openalex, pubmed, trials
+from . import biorxiv, ctis, europepmc, openalex, pubmed, trials
 
 
 class Sources:
@@ -50,3 +50,9 @@ class Sources:
 
     def preprints(self, start: date, end: date, server: str = "biorxiv"):
         return biorxiv.preprints(self.gateway, start, end, server)
+
+    def ctis(self, condition: str):
+        return ctis.search(self.gateway, condition)
+
+    def ctis_details(self, ct_number: str) -> dict:
+        return ctis.details(self.gateway, ct_number)

@@ -24,6 +24,8 @@ POLICIES = {
     "api.openalex.org": Policy(min_interval=0.2),
     # bioRxiv publishes no limit; be polite.
     "api.biorxiv.org": Policy(min_interval=1.0),
+    # CTIS public portal API: undocumented, so stay slow.
+    "euclinicaltrials.eu": Policy(min_interval=1.0),
 }
 
 NCBI_WITH_KEY = {"eutils.ncbi.nlm.nih.gov": Policy(min_interval=0.1)}
@@ -54,29 +56,36 @@ class HttpGateway:
         self.archived: list[ArchiveEntry] = []
 
     def get(self, url, params=None) -> httpx.Response:
+        return self.request("GET", url, params)
+
+    def post(self, url, json: dict, params=None) -> httpx.Response:
+        """POST a JSON body. Only for read-only search APIs that require POST (CTIS)."""
+        return self.request("POST", url, params, json)
+
+    def request(self, method, url, params=None, json=None) -> httpx.Response:
         host = httpx.URL(url).host
         span = (
-            self.tracer.span("http", host, url=url, params=public_params(params))
+            self.tracer.span("http", host, method=method, url=url, params=public_params(params))
             if self.tracer
             else nullcontext({})
         )
         with span as attributes:
             if self.archive and self.archive.mode != "live":
-                key = request_key("GET", url, params)
+                key = request_key(method, url, params, json)
                 if hit := self.archive.lookup(key):
                     entry, body = hit
                     attributes.update(cache_hit=True, status=entry.status, bytes=entry.bytes)
                     return Archive.replayed(entry, body)
                 if self.archive.mode == "replay":
                     raise ArchiveMiss(f"No archived response for {url}", request=None)
-            response = self._fetch(host, url, params, attributes)
+            response = self._fetch(host, method, url, params, json, attributes)
             attributes.update(cache_hit=False, status=response.status_code)
             attributes["bytes"] = len(response.content)
             if self.archive:
-                self.archived.append(self.archive.store(host, "GET", url, params, response))
+                self.archived.append(self.archive.store(host, method, url, params, response, json))
             return response
 
-    def _fetch(self, host, url, params, attributes) -> httpx.Response:
+    def _fetch(self, host, method, url, params, json, attributes) -> httpx.Response:
         policy = self.policies.get(host, Policy())
         for attempt in range(policy.attempts):
             attributes["attempts"] = attempt + 1
@@ -87,7 +96,7 @@ class HttpGateway:
             self.calls += 1
             last = attempt == policy.attempts - 1
             try:
-                response = self.client.get(url, params=params)
+                response = self.client.request(method, url, params=params, json=json)
                 if response.status_code not in RETRY_STATUSES:
                     return response.raise_for_status()
                 if last:

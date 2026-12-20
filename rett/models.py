@@ -113,8 +113,8 @@ class Study(Record):
         description="Title of the publication or registry record.",
         examples=["Example observational study of communication in Rett syndrome"],
     )
-    source: Literal["PubMed", "Europe PMC", "ClinicalTrials.gov", "bioRxiv", "medRxiv"] = Field(
-        description="Source from which the record was retrieved.", examples=["PubMed"]
+    source: Literal["PubMed", "Europe PMC", "ClinicalTrials.gov", "bioRxiv", "medRxiv", "CTIS"] = (
+        Field(description="Source from which the record was retrieved.", examples=["PubMed"])
     )
     url: HttpUrl = Field(
         description="URL of the original publication or registry record.",
