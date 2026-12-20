@@ -108,7 +108,7 @@ Per AGENTS.md, the frontend fields that read `Study` are updated in the same cha
 
 `HttpGateway.get/post(source, url, params)` evolves from `Sources.get` and keeps its retry contract.
 
-- **Per-source policy:** requests per second, concurrency 1, timeout, max retries and `Retry-After` cap. NCBI: 3/s, or 10/s with `NCBI_API_KEY`. OpenAlex: polite pool with a contact address from `.env` (`OPENALEX_MAILTO`, no default). Org sites: ≤1 request every 5 s and `robots.txt` honored.
+- **Per-source policy:** requests per second, concurrency 1, timeout, max retries and `Retry-After` cap. NCBI: 3/s, or 10/s with `NCBI_API_KEY`. OpenAlex: 10 requests/s and a small daily budget without a key; an optional free `OPENALEX_API_KEY` raises the budget and is required for cursor paging past the first page (its current docs no longer describe the `mailto` polite pool). Org sites: ≤1 request every 5 s and `robots.txt` honored.
 - **Cache modes:** `live` (fetch and archive), `read-through` (serve from the archive within a TTL; the development default), and `replay` (archive only, a miss is an error; used by tests and evals). Watermarked watch polls always run `live`.
 - **Trace:** every call emits a span with source, status, latency, bytes and `cache_hit`, and increments the API-call budget counter.
 - **Errors:** the typed exceptions list in `rett/AGENTS.md` stays. A failed source becomes a coverage gap, never an empty result.

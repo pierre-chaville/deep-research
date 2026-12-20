@@ -1,4 +1,5 @@
 import re
+from datetime import date
 
 from ..http import HttpGateway
 from ..models import Population, Study
@@ -40,6 +41,31 @@ def parse_study(row: dict) -> Study:
             sample_size=design.get("enrollmentInfo", {}).get("count"),
         ),
     )
+
+
+def records(
+    gateway: HttpGateway,
+    condition: str,
+    updated_since: date | None = None,
+    max_pages: int = 50,
+) -> list[dict]:
+    """Full registry records for a condition, optionally only those updated since a date."""
+    params = {"query.cond": condition, "pageSize": 100, "countTotal": "true"}
+    if updated_since:
+        params["filter.advanced"] = (
+            f"AREA[LastUpdatePostDate]RANGE[{updated_since.isoformat()},MAX]"
+        )
+    studies = []
+    for _ in range(max_pages):
+        page = gateway.get(f"{TRIALS}/studies", params).json()
+        for row in page.get("studies", []):
+            if not row["protocolSection"]["identificationModule"].get("nctId"):
+                raise ValueError("ClinicalTrials.gov returned a record without an NCT ID")
+            studies.append(row)
+        if not (token := page.get("nextPageToken")):
+            return studies
+        params = params | {"pageToken": token}
+    raise ValueError(f"More than {max_pages} pages of trials; narrow the query.")
 
 
 def details(gateway: HttpGateway, nct_id: str) -> dict:

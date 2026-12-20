@@ -61,6 +61,8 @@ def external_id(study: Study) -> str:
         return study.trial_id
     if study.source == "Europe PMC" and url.startswith(EUROPE_PMC_ARTICLE):
         return url.removeprefix(EUROPE_PMC_ARTICLE)
+    if study.source in {"bioRxiv", "medRxiv"} and "/content/" in url:
+        return url.split("/content/", 1)[1]  # DOI plus version, e.g. 10.1101/xv2
     return url
 
 

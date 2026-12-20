@@ -1,18 +1,25 @@
+from datetime import date
+
 import httpx
 
 from ..archive import Archive
 from ..http import HttpGateway
 from ..telemetry import Tracer
-from . import europepmc, pubmed, trials
+from . import biorxiv, europepmc, openalex, pubmed, trials
 
 
 class Sources:
     """Connector facade. Every request goes through one shared HttpGateway."""
 
     def __init__(
-        self, client: httpx.Client, archive: Archive | None = None, tracer: Tracer | None = None
+        self,
+        client: httpx.Client,
+        archive: Archive | None = None,
+        tracer: Tracer | None = None,
+        openalex_api_key: str | None = None,
     ):
         self.gateway = HttpGateway(client, archive, tracer)
+        self.openalex_api_key = openalex_api_key
 
     def pubmed(self, query, limit=12):
         return pubmed.search(self.gateway, query, limit)
@@ -31,3 +38,12 @@ class Sources:
 
     def trial_details(self, nct_id: str) -> dict:
         return trials.details(self.gateway, nct_id)
+
+    def trial_records(self, condition: str, updated_since: date | None = None) -> list[dict]:
+        return trials.records(self.gateway, condition, updated_since)
+
+    def openalex_citations(self, identifier: str, direction: str, limit: int = 100):
+        return openalex.citations(self.gateway, identifier, direction, limit, self.openalex_api_key)
+
+    def preprints(self, start: date, end: date, server: str = "biorxiv"):
+        return biorxiv.preprints(self.gateway, start, end, server)
