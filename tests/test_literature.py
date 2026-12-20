@@ -1,3 +1,5 @@
+import os
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -45,6 +47,17 @@ def source_response(request):
     if request.url.path.endswith("/citations"):
         return httpx.Response(200, json={"citationList": {"citation": [{"id": "3"}]}})
     return httpx.Response(200, json={"studies": []})
+
+
+def setUpModule():
+    # Keep archived responses from API tests out of the repository's data/raw.
+    archive = tempfile.TemporaryDirectory()
+    environment = patch.dict(
+        os.environ, {"RETT_ARCHIVE_DIR": archive.name, "RETT_HTTP_MODE": "live"}
+    )
+    environment.start()
+    unittest.addModuleCleanup(environment.stop)
+    unittest.addModuleCleanup(archive.cleanup)
 
 
 class LiteratureTests(unittest.TestCase):

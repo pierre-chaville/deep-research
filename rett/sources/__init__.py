@@ -1,14 +1,18 @@
 import httpx
 
+from ..archive import Archive
 from ..http import HttpGateway
+from ..telemetry import Tracer
 from . import europepmc, pubmed, trials
 
 
 class Sources:
     """Connector facade. Every request goes through one shared HttpGateway."""
 
-    def __init__(self, client: httpx.Client):
-        self.gateway = HttpGateway(client)
+    def __init__(
+        self, client: httpx.Client, archive: Archive | None = None, tracer: Tracer | None = None
+    ):
+        self.gateway = HttpGateway(client, archive, tracer)
 
     def pubmed(self, query, limit=12):
         return pubmed.search(self.gateway, query, limit)

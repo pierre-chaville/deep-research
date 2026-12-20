@@ -7,6 +7,7 @@ import psycopg
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import Field, HttpUrl, ValidationError
 
+from .archive import configured_archive
 from .database import (
     database_url,
     latest_extraction,
@@ -55,8 +56,12 @@ def search(
     q: str = Query(min_length=2, max_length=400),
     source: str = Query(pattern=r"^(all|pubmed|europe-pmc|trials)$", default="all"),
 ):
+    try:
+        archive = configured_archive()
+    except ValueError as error:
+        raise HTTPException(500, str(error)) from None
     with httpx.Client(timeout=12) as client:
-        sources = Sources(client)
+        sources = Sources(client, archive)
         connectors = {
             "pubmed": ("PubMed", sources.pubmed),
             "europe-pmc": ("Europe PMC", sources.europe_pmc),

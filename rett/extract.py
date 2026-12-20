@@ -6,6 +6,7 @@ from xml.etree import ElementTree
 import httpx
 import psycopg
 
+from .archive import configured_archive
 from .database import database_url, load_snapshot, recent_snapshots, save_extraction, setting
 from .extraction import DEFAULT_MODEL, PROMPT_VERSION, ExtractionError, extract
 from .passages import abstract_passages, full_text_passages, trial_passages
@@ -44,8 +45,12 @@ def main() -> None:
 
     passages = abstract_passages(study)
     try:
+        archive = configured_archive()
+    except ValueError as error:
+        parser.error(str(error))
+    try:
         with httpx.Client(timeout=12) as client:
-            sources = Sources(client)
+            sources = Sources(client, archive)
             if args.pmcid:
                 passages.extend(
                     full_text_passages(sources.full_text(args.pmcid), study, args.pmcid)

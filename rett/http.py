@@ -1,34 +1,101 @@
 import time
+from contextlib import nullcontext
+from dataclasses import dataclass
 
 import httpx
+
+from .archive import Archive, ArchiveEntry, ArchiveMiss, public_params, request_key
+from .telemetry import Tracer
 
 RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
 
 
-class HttpGateway:
-    """Single entry point for outbound source requests: per-host spacing and bounded retries."""
+@dataclass(frozen=True)
+class Policy:
+    min_interval: float = 0.4  # seconds between requests to the same host
+    attempts: int = 3
+    max_retry_after: int = 10  # give up instead of waiting longer than this
 
-    def __init__(self, client: httpx.Client):
+
+POLICIES = {
+    # NCBI allows 3 requests/s without an API key.
+    "eutils.ncbi.nlm.nih.gov": Policy(min_interval=0.34),
+    # OpenAlex allows 10 requests/s without a key; stay well below to spare the daily budget.
+    "api.openalex.org": Policy(min_interval=0.2),
+    # bioRxiv publishes no limit; be polite.
+    "api.biorxiv.org": Policy(min_interval=1.0),
+}
+
+
+class HttpGateway:
+    """Single entry point for outbound source requests.
+
+    It applies the per-host policy, serves or records responses through the archive,
+    traces every call and counts the requests actually sent (`calls`).
+    """
+
+    def __init__(
+        self,
+        client: httpx.Client,
+        archive: Archive | None = None,
+        tracer: Tracer | None = None,
+        policies: dict[str, Policy] = POLICIES,
+        sleep=time.sleep,
+    ):
         self.client = client
+        self.archive = archive
+        self.tracer = tracer
+        self.policies = policies
+        self.sleep = sleep
         self.last_request = {}
+        self.calls = 0
+        self.archived: list[ArchiveEntry] = []
 
     def get(self, url, params=None) -> httpx.Response:
         host = httpx.URL(url).host
-        for attempt in range(3):
-            time.sleep(max(0, self.last_request.get(host, 0) + 0.4 - time.monotonic()))
+        span = (
+            self.tracer.span("http", host, url=url, params=public_params(params))
+            if self.tracer
+            else nullcontext({})
+        )
+        with span as attributes:
+            if self.archive and self.archive.mode != "live":
+                key = request_key("GET", url, params)
+                if hit := self.archive.lookup(key):
+                    entry, body = hit
+                    attributes.update(cache_hit=True, status=entry.status, bytes=entry.bytes)
+                    return Archive.replayed(entry, body)
+                if self.archive.mode == "replay":
+                    raise ArchiveMiss(f"No archived response for {url}", request=None)
+            response = self._fetch(host, url, params, attributes)
+            attributes.update(cache_hit=False, status=response.status_code)
+            attributes["bytes"] = len(response.content)
+            if self.archive:
+                self.archived.append(self.archive.store(host, "GET", url, params, response))
+            return response
+
+    def _fetch(self, host, url, params, attributes) -> httpx.Response:
+        policy = self.policies.get(host, Policy())
+        for attempt in range(policy.attempts):
+            attributes["attempts"] = attempt + 1
+            self.sleep(
+                max(0, self.last_request.get(host, 0) + policy.min_interval - time.monotonic())
+            )
             self.last_request[host] = time.monotonic()
+            self.calls += 1
+            last = attempt == policy.attempts - 1
             try:
                 response = self.client.get(url, params=params)
                 if response.status_code not in RETRY_STATUSES:
                     return response.raise_for_status()
-                if attempt == 2:
+                if last:
                     response.raise_for_status()
                 retry = response.headers.get("Retry-After", "")
-                if retry.isdecimal() and int(retry) > 10:
+                if retry.isdecimal() and int(retry) > policy.max_retry_after:
                     response.raise_for_status()
                 delay = int(retry) if retry.isdecimal() else 2**attempt
             except httpx.TransportError:
-                if attempt == 2:
+                if last:
                     raise
                 delay = 2**attempt
-            time.sleep(delay)
+            self.sleep(delay)

@@ -25,7 +25,9 @@ Keep this split when adding features. A new external source is a new module in `
 
 ## External sources
 
-- Every request goes through `HttpGateway.get` (`Sources.gateway`). It spaces requests to the same host by at least 0.4 s, retries 429/5xx and transport errors up to 3 times, and honors `Retry-After` up to 10 s. Do not call `client.get` directly.
+- Every request goes through `HttpGateway.get` (`Sources.gateway`). It applies the host's `Policy` from `http.POLICIES` (default: at least 0.4 s between requests, 3 attempts on 429/5xx and transport errors, `Retry-After` honored up to 10 s), counts requests sent in `calls`, and emits an `http` span when given a `Tracer`. Do not call `client.get` directly.
+- `archive.py` stores every successful response under `RETT_ARCHIVE_DIR` (default `data/raw/`, git-ignored), keyed by a hash of method, URL and parameters. `RETT_HTTP_MODE` selects `live`, `read-through`, `replay` or `off`. Replay misses raise `ArchiveMiss`, an `httpx.HTTPError`, so they surface as unavailable sources. Parameters named in `archive.SECRET_PARAMS` (`api_key`, `mailto`, `email`) never reach cache keys, index files or traces; add new credential parameters there.
+- Tests that go through `api.search` must point `RETT_ARCHIVE_DIR` at a temporary directory, as `tests/test_literature.py` does.
 - The caller creates and owns the `httpx.Client` (currently `api.py`, with `timeout=12`). Connectors receive it and do not create their own.
 - Connectors raise on bad upstream data (`KeyError`, `ValueError`, `ValidationError`, `ElementTree.ParseError`, `httpx.HTTPError`). `api.search` catches exactly these per source and reports the source in `unavailable_sources`. It returns 502 only when every requested source failed. If you add exception types, keep the list specific; never use a bare `except`.
 - Validate path parameters before putting them in URLs, as `citations` and `full_text` do.
