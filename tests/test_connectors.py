@@ -205,6 +205,40 @@ class TrialRecordTests(unittest.TestCase):
         )
         self.assertEqual(params[1]["pageToken"], "t2")
 
+    def test_single_age_bounds_and_planned_enrollment_are_not_misread(self):
+        # Synthetic registry rows; NCT00000000 is not a real registration.
+        def row(eligibility, enrollment):
+            return {
+                "protocolSection": {
+                    "identificationModule": {"nctId": "NCT00000000", "briefTitle": "Synthetic"},
+                    "eligibilityModule": eligibility,
+                    "designModule": {"enrollmentInfo": enrollment},
+                }
+            }
+
+        cases = [
+            ({"minimumAge": "5 Years"}, {"count": 14, "type": "ACTUAL"}, "5 Years and older", 14),
+            (
+                {"maximumAge": "17 Years"},
+                {"count": 30, "type": "ESTIMATED"},
+                "up to 17 Years",
+                None,
+            ),
+            (
+                {"minimumAge": "18 Years", "maximumAge": "45 Years"},
+                {"count": 9},
+                "18 Years – 45 Years",
+                None,
+            ),
+            ({}, {}, None, None),
+        ]
+        for eligibility, enrollment, age_range, sample_size in cases:
+            with self.subTest(eligibility=eligibility, enrollment=enrollment):
+                population = trials.parse_study(row(eligibility, enrollment)).population
+                self.assertEqual(
+                    (population.age_range, population.sample_size), (age_range, sample_size)
+                )
+
     def test_rejects_records_without_nct_id_and_runaway_paging(self):
         broken = {"studies": [{"protocolSection": {"identificationModule": {}}}]}
         with self.assertRaises(ValueError):
