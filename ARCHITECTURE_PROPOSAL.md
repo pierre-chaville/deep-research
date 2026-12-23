@@ -321,7 +321,7 @@ Each increment ends with passing tests and `ruff check`. Refactors that only mov
    - `SourceRecord` / `StudyExtraction` split, with the frontend updated.
    - Typed extraction tables, `verify.py`, repair pass, quarantine, versioning and re-extraction.
    - Embeddings (after D3), `kb query`, `kb compare`.
-3. **Module A:**
+3. **Module A** (built in increment 3; differences from §8 are listed in `rett/agents/AGENTS.md` under Limits: agent LLM calls are not archived, resume uses the run files rather than a checkpointer, and the agent does not run Module B extraction itself):
    - Workspace, plan tools, ledger, graph tools, the four sub-agents, `end_wave`, saturation, `BudgetGuard`, `report_check`.
    - `rett/agents/AGENTS.md`.
    - The adult-communication eval in replay, then one live run.

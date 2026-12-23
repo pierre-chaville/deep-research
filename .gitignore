@@ -5,3 +5,5 @@ frontend/dist/
 frontend/node_modules/
 .npm-cache/
 data/
+runs/
+eval/results/

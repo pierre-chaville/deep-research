@@ -78,6 +78,23 @@ Sources over the input budget are rejected with an actionable error. Quote verif
 - `kb query` combines full-text and semantic rankings (reciprocal rank fusion), optionally restricted by the extraction vocabularies. Each hit shows its evidence class labels, or "not extracted yet". `--no-semantic` avoids the embedding call for the query text.
 - `kb compare` counts studies with an accepted extraction per pair of values, split by evidence basis. Counts cover only what has been ingested and extracted: an empty cell is not evidence that no study exists.
 
+## Run a research investigation
+
+The research agent (Module A) decomposes a question into sub-questions, dispatches a citation explorer, a deep reader, an adversarial critic and, when relevant, a cross-disease analogist, and repeats in waves until the evidence saturates and every sub-question has both evidence and an adversarial check, or a budget runs out.
+
+```powershell
+.venv/Scripts/python -m rett research start "Are there studies focused on improving communication in adult women with Rett syndrome?" --max-cost 2 --max-minutes 30
+.venv/Scripts/python -m rett research status
+.venv/Scripts/python -m rett research resume 20261223T101500Z-a1b2c3
+.venv/Scripts/python -m rett eval score 20261223T101500Z-a1b2c3 --scenario adult-communication
+```
+
+- Models: `RETT_MODEL_ORCHESTRATOR` (orchestrator and critic, default `openai/gpt-6.2-sol`) and `RETT_MODEL_SUBAGENT` (other sub-agents, default `openai/gpt-6-luna`) through OpenRouter.
+- Everything a run produces is in `runs/<run_id>/` (git-ignored): the plan and its revision log, the evidence ledger, adversarial checks, the search log, the citation graph, sub-agent notes and `report.md`.
+- Every quote in the ledger is verified against the stored source text. The report cites ledger entries; references, the search log and the unexplored frontier are rendered from the run files, and model interpretation is labeled. If the agent cannot finish a checked report, a deterministic report of the verified evidence is written instead.
+- Budgets are hard ceilings (cost, wall clock, API calls, citation depth, sub-agent dispatches). The run stops at 110 % of the cost or time budget at the latest.
+- `eval score` checks a run against a scenario's properties (citation traceability, quote re-verification, fabrication rate 0, coverage, cost) without an LLM judge.
+
 ## Verify
 
 ```powershell

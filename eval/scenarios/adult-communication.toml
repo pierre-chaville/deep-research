@@ -1,0 +1,24 @@
+# Benchmark 4 from ARCHITECTURE.md. Property checks only; there is no expected answer.
+name = "adult-communication"
+question = "Are there studies focused on improving communication in adult women with Rett syndrome?"
+
+# Pairs of identifiers that must both appear in a contradicting or non-replicating check. Used by
+# replay fixtures with seeded conflicts; empty for live runs.
+seeded_conflicts = []
+
+[budget]
+max_minutes = 30
+max_cost_usd = 2.0
+max_api_calls = 300
+max_depth = 2
+max_spawns = 12
+
+[checks]
+min_ledger_entries = 3
+min_adversarial_checks = 1
+max_fabrication_rate = 0.0
+min_citation_traceability = 1.0
+max_cost_usd = 2.2  # the hard stop is at 110 % of the budget
+requires_checked_report = true
+# The report must address the adult question explicitly.
+report_mentions = ["adult"]

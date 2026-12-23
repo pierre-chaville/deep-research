@@ -19,7 +19,9 @@ Python 3.13, FastAPI, Pydantic v2, httpx, and psycopg 3 against PostgreSQL with 
 | `extract.py` | `rett.extract` operator command over `pipeline.py` (also `python -m rett extract`) | Contain extraction logic |
 | `embeddings.py` | Module B job: embed stored passages (`evidence_passage` only) | Embed anything but public source text |
 | `kb.py` | Read side: hybrid search (SQL filters + full-text + vector, fused by reciprocal rank) and comparison matrices over `current_extraction` | Write to the database |
-| `cli.py`, `__main__.py` | `python -m rett migrate / ingest / extract / embed / kb query / kb compare` | Contain business logic |
+| `cli.py`, `__main__.py` | `python -m rett migrate / ingest / extract / embed / kb query / kb compare / research / eval` | Contain business logic |
+| `agents/` | Module A research agent; see [agents/AGENTS.md](agents/AGENTS.md) | Reimplement HTTP, parsing or SQL |
+| `evaluation.py` | Deterministic scoring of research runs against `eval/scenarios/*.toml` | Use an LLM to decide pass or fail |
 
 Keep this split when adding features. A new external source is a new module in `sources/`, exposed through a `Sources` method. Keep HTTP handling out of the connectors. If an application or service layer becomes necessary, for example for the research orchestrator or the watch job, add it as a separate module rather than growing `api.py`.
 
