@@ -38,7 +38,7 @@ With a database URL configured, literature searches save normalized records, sou
 
 ## Extract evidence from a saved record
 
-Set `OPENROUTER_API_KEY` in the repository `.env`. Extraction defaults to `openai/gpt-6-luna`. To use another OpenRouter model with structured output support, set `OPENROUTER_MODEL`. [OpenRouter structured outputs](https://openrouter.ai/docs/guides/features/structured-outputs)
+Set `OPENROUTER_API_KEY` in the repository `.env`. Extraction defaults to `openai/gpt-6-luna`. To use another OpenRouter model with structured output support, set `RETT_MODEL_EXTRACTION` (`OPENROUTER_MODEL` is still read as a fallback). [OpenRouter structured outputs](https://openrouter.ai/docs/guides/features/structured-outputs)
 
 Apply the migrations, run a literature search to save a record, then choose its snapshot ID. The example uses snapshot `42`.
 
@@ -46,11 +46,18 @@ Apply the migrations, run a literature search to save a record, then choose its 
 .venv/Scripts/python -m rett.migrate
 .venv/Scripts/python -m rett.extract --list
 .venv/Scripts/python -m rett.extract --snapshot 42
+.venv/Scripts/python -m rett.extract --pending --limit 20 --max-cost 0.50
+.venv/Scripts/python -m rett.extract --quarantined
+.venv/Scripts/python -m rett.extract --retry 7
 ```
 
-Literature extraction uses the saved abstract by default. Add `--pmcid` with the matching article's PMCID to include Europe PMC open-access XML. Trial extraction fetches public ClinicalTrials.gov protocol and posted results fields. The job submits the parsed passages to OpenRouter, then saves accepted excerpts, source locations, the model and prompt version, and the normalized extraction in PostgreSQL. It prints the saved extraction as JSON. Each successful invocation records a separate run. Web searches do not trigger OpenRouter calls.
+- **Inputs.** Literature extraction reads the saved abstract. Add `--pmcid` with the matching article's PMCID to include Europe PMC open-access XML. ClinicalTrials.gov snapshots also read the public protocol and posted results fields. Every passage read is stored in `evidence_passage`, and the result lists the sections examined: an empty field means "not found in the abstract", not "not reported by the study".
+- **Grounding.** The model only selects excerpts. Code checks each quote against its passage (exact match, then a normalized match for typographic quotes, dashes, ligatures, whitespace and line-break hyphenation) and stores the original source text with its offsets. Vocabulary labels (study design, evidence basis, age group, modality, endpoint domain) are marked as model labels tied to a verified quote. Registry fields such as enrollment and study type take precedence and are marked as structured.
+- **Repair and quarantine.** Output that fails the schema, or quotes that cannot be verified, get up to two repair turns. Values still unverified are dropped and listed with the reason. Output that never validates is quarantined with the raw response; list it with `--quarantined` and retry it with `--retry RUN_ID` on the same passages.
+- **Versions and reuse.** Each run stores the schema and prompt versions, the requested and reported models, a hash of the input, tokens and cost. An unchanged snapshot is not sent again unless `--force` is given. `--pending` picks one snapshot per study that has no run at the current schema version, which also covers stale extractions after a schema change, and stops at `--max-cost` USD (default 1.0).
+- Web searches never trigger OpenRouter calls. Model calls go through the same archive as source requests, so `RETT_HTTP_MODE=replay` replays them.
 
-Sources over the input budget are rejected with an actionable error. Excerpt validation checks the quoted text and source location. Evaluating whether the source supports a broader scientific interpretation still requires review.
+Sources over the input budget are rejected with an actionable error. Quote verification checks that the text and its location exist in the source; whether the source supports a broader scientific interpretation still requires review.
 
 ## Verify
 

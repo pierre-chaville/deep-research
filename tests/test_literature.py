@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from datetime import UTC, datetime
 from unittest.mock import patch
 
 import httpx
@@ -82,7 +83,57 @@ class LiteratureTests(unittest.TestCase):
             response = browser.get("/api/literature/extraction", params=params)
         self.assertEqual(response.status_code, 503)
 
-    def test_benchmark_query_deduplicates_and_preserves_unknown_adult_relevance(self):
+    def test_extraction_endpoint_returns_record_and_extraction_separately(self):
+        # Synthetic stored run; PMID 1 is not a real record.
+        record = {
+            "title": "Synthetic study",
+            "source": "PubMed",
+            "url": "https://pubmed.ncbi.nlm.nih.gov/1/",
+            "pmid": "1",
+            "abstract": "Adults used an eye-gaze device.",
+            "findings": [],  # legacy payloads still carry empty extraction fields
+        }
+        row = {
+            "id": 7,
+            "snapshot_id": 3,
+            "model": "synthetic/model",
+            "prompt_version": "2",
+            "schema_version": 2,
+            "extracted_at": datetime(2026, 1, 1, tzinfo=UTC),
+            "record": record,
+            "extraction": {
+                "age_group": "adult",
+                "examined_sections": ["abstract"],
+                "field_evidence": {
+                    "age_group": {
+                        "identifier": "PMID:1",
+                        "url": "https://pubmed.ncbi.nlm.nih.gov/1/",
+                        "locator": "Abstract",
+                        "quote": "Adults",
+                        "basis": "classified",
+                        "verification": "exact",
+                        "char_start": 0,
+                        "char_end": 6,
+                    }
+                },
+            },
+        }
+        with (
+            TestClient(app) as browser,
+            patch("rett.api.database_url", return_value="test-connection"),
+            patch("rett.api.latest_extraction", return_value=row),
+        ):
+            response = browser.get(
+                "/api/literature/extraction", params={"study_url": record["url"]}
+            )
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertNotIn("findings", data["record"])
+        self.assertEqual(data["extraction"]["age_group"], "adult")
+        self.assertEqual(data["extraction"]["field_evidence"]["age_group"]["basis"], "classified")
+        self.assertIsNone(data["extraction"]["study_design"])
+
+    def test_benchmark_query_deduplicates_and_carries_no_extracted_fields(self):
         upstream = httpx.Client(
             transport=httpx.MockTransport(source_response),
         )
@@ -98,7 +149,8 @@ class LiteratureTests(unittest.TestCase):
         self.assertEqual(data["extraction_urls"], [])
         self.assertEqual(len(data["studies"]), 1)
         self.assertEqual(data["studies"][0]["abstract"], ABSTRACT)
-        self.assertIsNone(data["studies"][0]["adult_relevance"])
+        # Search results are retrieved records; adult relevance is only ever extracted.
+        self.assertNotIn("adult_relevance", data["studies"][0])
 
     def test_citation_directions(self):
         with httpx.Client(transport=httpx.MockTransport(source_response)) as upstream:

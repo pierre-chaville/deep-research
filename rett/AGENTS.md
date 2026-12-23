@@ -6,12 +6,17 @@ Python 3.13, FastAPI, Pydantic v2, httpx, and psycopg 3 against PostgreSQL with 
 
 | Module | Owns | Must not |
 | --- | --- | --- |
-| `models.py` | Pydantic schemas (`Record`, `SourceRecord`, `Population`, `Finding`, `Evidence`) | Do I/O |
+| `models.py` | Pydantic schemas (`Record`, `SourceRecord`, `StudyExtraction`, `Population`, `Finding`, `Evidence`, `FieldEvidence`) and the closed vocabularies | Do I/O |
+| `verify.py` | Quote verification (exact, then normalized) with offsets into the original text | Do I/O |
+| `llm.py` | `OpenRouter`: structured chat completions and embeddings through `HttpGateway`; usage and cost | Parse source payloads or touch the database |
+| `extraction.py` | Module B: draft schema, prompt, repair loop, `ground` (code builds `StudyExtraction` from verified quotes) | Do HTTP itself or touch the database |
+| `pipeline.py` | Module B jobs: gather passages, skip unchanged input, extract, store the run | Contain SQL or parsing |
 | `http.py` | `HttpGateway`: the only outbound HTTP path for sources (spacing, retries) | Parse payloads or touch the database |
 | `sources/` | One module per connector (`pubmed.py`, `europepmc.py`, `trials.py`, `openalex.py`, `biorxiv.py`, `ctis.py`, `rsrt.py`, `irsf.py`; `html_text.py` turns untrusted HTML into text): a fetch function using the gateway plus a pure `parse_*` function. `Sources` in `__init__.py` is the facade callers use | Touch the database or FastAPI |
 | `database.py` | Connection settings, migrations, writes (`save_studies`), identifier reconciliation | Call external APIs |
 | `api.py` | HTTP routes, request validation, mapping failures to HTTP responses | Contain parsing or SQL |
 | `migrate.py` | CLI wrapper around `database.migrate` | |
+| `extract.py` | `rett.extract` operator command over `pipeline.py` | Contain extraction logic |
 
 Keep this split when adding features. A new external source is a new module in `sources/`, exposed through a `Sources` method. Keep HTTP handling out of the connectors. If an application or service layer becomes necessary, for example for the research orchestrator or the watch job, add it as a separate module rather than growing `api.py`.
 
@@ -19,8 +24,11 @@ Keep this split when adding features. A new external source is a new module in `
 
 - Every model subclasses `Record` (`extra="forbid"`, `strict=True`). Do not relax either setting; send ambiguous input through an explicit conversion instead.
 - Optional fields default to `None`. Never use placeholder strings or invented defaults.
+- `SourceRecord` holds only what a connector retrieved (identifiers, title, abstract, registry type, phase and structured population fields). Extracted data lives in `StudyExtraction`. Load stored snapshot payloads with `SourceRecord.from_payload`, which accepts payloads saved before the split.
+- `StudyExtraction` vocabularies (`StudyDesign`, `EvidenceBasis`, `PublicationStatus`, `AgeGroup`, `Modality`, `EndpointDomain`) are closed `Literal`s. A value is set only from a verified quote or a structured source field. `FieldEvidence.basis` keeps retrieval and interpretation apart: `quoted` (the value is the source text), `classified` (a model label for a verified quote), `structured` (a source field). `publication_status` is derived from the source alone; PubMed indexing does not prove peer review, so it says `journal_article`.
+- Empty extraction fields mean "not found in `examined_sections`", never "not reported by the study". Say so in UI and reports.
 - `SourceRecord` requires at least one of `pmid`, `doi` or `trial_id`. Connectors skip records that have none, as `europe_pmc` does, rather than inventing one.
-- `Evidence.identifier` follows the `PMID:`, `DOI:`, `NCT########` or `EU-CT:` pattern. `Evidence.verify(source_text)` must pass before a quote is treated as evidence.
+- `Evidence.identifier` follows the `PMID:`, `DOI:`, `NCT########` or `EU-CT:` pattern. `Evidence.verify(source_text)` (which calls `verify.verify_quote`) must pass before a quote is treated as evidence. Store the matched slice of the source text, not the model's rendering of it.
 - `SourceRecord.source` is a closed `Literal`. Adding a source means extending it.
 
 ## External sources
@@ -43,6 +51,9 @@ Keep this split when adding features. A new external source is a new module in `
 - Writes that reconcile study IDs, and migrations, take `pg_advisory_xact_lock(WRITE_LOCK)` inside the transaction. New writers that touch `study` or `study_identifier` must take the same lock.
 - Writes are idempotent. Snapshots deduplicate on `(source, external_id, content_hash)`, and identifiers are lowercased in `study_identifiers`. Preserve both properties.
 - Identifier schemes in `study_identifier` are `pmid`, `doi`, `nct` and `euct` (`trial_scheme`). Snapshots store the source's native ID in `external_id` (`external_id()`).
+- Module B tables (migration 006): `extraction_run` (one row per attempt, `accepted` or `quarantined`, with schema and prompt versions, requested and reported model, input hash, `passage_ids`, tokens, cost and the `StudyExtraction` JSON in `result`), typed copies for queries (`extracted_study`, `extracted_intervention`, `extracted_mechanism`, `extracted_finding`, `field_evidence`) and `extraction_quarantine`. `save_extraction_run` writes all of them in one transaction. The `current_extraction` view is the latest accepted run per study; read through it. The legacy `study_extraction` table (schema version 1) is no longer written.
+- `evidence_passage` rows are unique on `(snapshot_id, locator, text_sha256)` and carry `url`, `section` and `quantitative`; write them with `_save_passage`.
+- Bump `extraction.SCHEMA_VERSION` when `StudyExtraction` or the draft schema changes, and `PROMPT_VERSION` when the prompt changes. `snapshots_to_extract` then lists the stale studies.
 - `raw_response` indexes the archived bodies (`save_raw_responses`); the bodies stay on disk. `citation_edge` stores edges keyed by `WorkRef.key()`, so cited works need not be saved studies; resolve them by joining `study_identifier`. The legacy `citation` table is unused by new code.
 - The API saves every discovered record, including duplicates across sources. Deduplication is for display only (see `test_api_persists_each_source_record_before_display_deduplication`).
 - **Migrations** are numbered SQL files in `migrations/`: `NNN_<snake_case_name>.sql`, three digits, the next unused number, applied in numeric order.
@@ -60,7 +71,7 @@ Keep this split when adding features. A new external source is a new module in `
 
 ## Extraction and planned agent code
 
-The explicit `rett.extract` operator command coordinates OpenRouter extraction from saved public records. `passages.py` parses the inputs, `extraction.py` validates the structured response and grounds the excerpts, and `database.py` stores the extraction run. Agent orchestration will use **LangChain Deep Agents** (the `deepagents` package, built on LangGraph). When you add agent code:
+The explicit `rett.extract` operator command coordinates OpenRouter extraction from saved public records. `passages.py` parses the inputs, `pipeline.py` gathers them and skips unchanged input, `extraction.py` validates the structured response, runs up to `MAX_REPAIRS` repair turns and grounds the excerpts, and `database.py` stores the run. LLM calls go through `llm.OpenRouter` and therefore the gateway and archive; never call the provider with a bare client. A run is quarantined only when the output never validates or the model stops early; provider HTTP errors propagate and store nothing. Model prices for cost fallback live in `config/models.toml`. Agent orchestration will use **LangChain Deep Agents** (the `deepagents` package, built on LangGraph). When you add agent code:
 
 - Put it in its own package, `rett/agents/`, and create `rett/agents/AGENTS.md` in the same change. Describe the entry points, subagents, tools, state and persistence, budgets and evaluation as they are actually implemented.
 - Check the current `deepagents` and LangGraph APIs in their official documentation before writing code. Do not rely on remembered signatures. Pin both in `requirements.txt` with bounded ranges.

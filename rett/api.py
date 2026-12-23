@@ -17,7 +17,7 @@ from .database import (
     study_identifiers,
     urls_with_extractions,
 )
-from .models import Evidence, Record, SourceRecord
+from .models import Record, SourceRecord, StudyExtraction
 from .sources import Sources
 
 app = FastAPI(title="Rett Research Assistant")
@@ -35,9 +35,10 @@ class ExtractionResponse(Record):
     snapshot_id: int
     model: str
     prompt_version: str
+    schema_version: int
     extracted_at: datetime
-    study: SourceRecord
-    field_evidence: dict[str, Evidence]
+    record: SourceRecord = Field(description="The snapshot as retrieved from its source.")
+    extraction: StudyExtraction = Field(description="What Module B extracted from it.")
 
 
 @app.get("/api/literature/extraction", response_model=ExtractionResponse | None)
@@ -46,8 +47,12 @@ def get_extraction(study_url: Annotated[HttpUrl, Query()]) -> ExtractionResponse
         return None
     try:
         row = latest_extraction(url, str(study_url))
-        return ExtractionResponse.model_validate(row) if row is not None else None
-    except (psycopg.Error, ValidationError):
+        if row is None:
+            return None
+        return ExtractionResponse.model_validate(
+            row | {"record": SourceRecord.from_payload(row["record"])}
+        )
+    except (psycopg.Error, KeyError, ValueError):  # ValidationError is a ValueError
         raise HTTPException(
             503, "Could not load the saved extraction. Check database setup."
         ) from None

@@ -1,0 +1,94 @@
+"""Module B jobs: gather a snapshot's passages, extract, and store the run."""
+
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Literal
+
+from .database import load_snapshot, reusable_run, run_passages, save_extraction_run
+from .extraction import PROMPT_VERSION, SCHEMA_VERSION, ExtractionError, extract, source_digest
+from .llm import OpenRouter
+from .models import SourceRecord
+from .passages import Passage, abstract_passages, full_text_passages, trial_passages
+from .sources import Sources
+
+
+@dataclass(frozen=True)
+class RunSummary:
+    snapshot_id: int
+    run_id: int
+    status: Literal["accepted", "quarantined", "reused"]
+    cost_usd: float | None
+    rejected: int = 0
+    reason: str | None = None
+
+
+def gather_passages(sources: Sources, record: SourceRecord, pmcid: str | None = None):
+    """Abstract or summary, plus Europe PMC full text when a PMCID is given, plus the full
+    ClinicalTrials.gov record for registry snapshots. Fetch failures propagate."""
+    passages = abstract_passages(record)
+    if pmcid:
+        if record.trial_id:
+            raise ExtractionError("--pmcid applies to a literature snapshot.")
+        passages.extend(full_text_passages(sources.full_text(pmcid), record, pmcid))
+    if record.source == "ClinicalTrials.gov" and record.trial_id:
+        passages.extend(trial_passages(sources.trial_details(record.trial_id), record))
+    return passages
+
+
+def extract_snapshot(
+    db_url: str,
+    snapshot_id: int,
+    llm: OpenRouter,
+    model: str,
+    passages: list[Passage],
+    force: bool = False,
+) -> RunSummary:
+    record = load_snapshot(db_url, snapshot_id)
+    if record is None:
+        raise ExtractionError(f"Snapshot {snapshot_id} not found. Use --list.")
+    digest = source_digest(passages)
+    if not force and (
+        existing := reusable_run(db_url, snapshot_id, digest, SCHEMA_VERSION, PROMPT_VERSION, model)
+    ):
+        return RunSummary(snapshot_id, existing, "reused", 0.0)
+    started = datetime.now(UTC)
+    outcome = extract(llm, model, record, passages)
+    run_id = save_extraction_run(
+        db_url,
+        snapshot_id,
+        passages,
+        status=outcome.status,
+        schema_version=SCHEMA_VERSION,
+        prompt_version=PROMPT_VERSION,
+        requested_model=model,
+        model=outcome.model,
+        source_text_sha256=digest,
+        attempts=outcome.attempts,
+        input_tokens=outcome.usage.input_tokens,
+        output_tokens=outcome.usage.output_tokens,
+        cost_usd=outcome.usage.cost_usd,
+        started_at=started,
+        extraction=outcome.extraction,
+        quarantine=(outcome.reason, outcome.raw_output, outcome.errors)
+        if outcome.status == "quarantined"
+        else None,
+    )
+    return RunSummary(
+        snapshot_id,
+        run_id,
+        outcome.status,
+        outcome.usage.cost_usd,
+        len(outcome.extraction.rejected) if outcome.extraction else 0,
+        outcome.reason,
+    )
+
+
+def retry_run(db_url: str, run_id: int, llm: OpenRouter, model: str) -> RunSummary:
+    """Re-extract the exact passages an earlier (typically quarantined) run read."""
+    found = run_passages(db_url, run_id)
+    if found is None:
+        raise ExtractionError(f"Extraction run {run_id} not found.")
+    snapshot_id, rows = found
+    return extract_snapshot(
+        db_url, snapshot_id, llm, model, [Passage(**row) for row in rows], force=True
+    )

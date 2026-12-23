@@ -10,11 +10,18 @@ class Passage:
     text: str
     url: str
     quantitative: bool = False
+    # Part of the source this passage belongs to (StudyExtraction.examined_sections).
+    section: str = "abstract"
 
 
 def abstract_passages(study: SourceRecord) -> list[Passage]:
-    locator = "Brief summary" if study.trial_id else "Abstract"
-    return [Passage(locator, study.abstract, str(study.url))] if study.abstract else []
+    if not study.abstract:
+        return []
+    if study.trial_id:
+        return [
+            Passage("Brief summary", study.abstract, str(study.url), section="registry_summary")
+        ]
+    return [Passage("Abstract", study.abstract, str(study.url))]
 
 
 def full_text_passages(xml: str, study: SourceRecord, pmcid: str) -> list[Passage]:
@@ -32,7 +39,7 @@ def full_text_passages(xml: str, study: SourceRecord, pmcid: str) -> list[Passag
     passages = []
     for index, paragraph in enumerate(root.findall("./body//p"), start=1):
         if text := "".join(paragraph.itertext()).strip():
-            passages.append(Passage(f"Full text paragraph {index}", text, url))
+            passages.append(Passage(f"Full text paragraph {index}", text, url, section="full_text"))
     for table_index, table in enumerate(root.findall("./body//table-wrap"), start=1):
         caption = " ".join(
             "".join(node.itertext()).strip() for node in table if node.tag in {"label", "caption"}
@@ -46,7 +53,15 @@ def full_text_passages(xml: str, study: SourceRecord, pmcid: str) -> list[Passag
             values = " | ".join("".join(cell.itertext()).strip() for cell in row)
             text = "\n".join(filter(None, [caption, *headers, values]))
             if values:
-                passages.append(Passage(f"Table {table_index}, row {row_index}", text, url, True))
+                passages.append(
+                    Passage(
+                        f"Table {table_index}, row {row_index}",
+                        text,
+                        url,
+                        True,
+                        "full_text_tables",
+                    )
+                )
     return passages
 
 
@@ -92,5 +107,7 @@ def _registry_fields(value, path: str, url: str) -> list[Passage]:
             for passage in _registry_fields(child, f"{path}/{index}", url)
         ]
     if isinstance(value, (str, int, float)) and not isinstance(value, bool) and str(value).strip():
-        return [Passage(path, str(value), url, path.startswith("resultsSection/"))]
+        results = path.startswith("resultsSection/")
+        section = "registry_results" if results else "registry_protocol"
+        return [Passage(path, str(value), url, results, section)]
     return []

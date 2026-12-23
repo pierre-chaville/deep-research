@@ -29,6 +29,8 @@ POLICIES = {
     # Organization sites: at most one request every 5 s (IRSF robots.txt asks for 3 s).
     "reverserett.org": Policy(min_interval=5.0),
     "www.rettsyndrome.org": Policy(min_interval=5.0),
+    # LLM provider: no spacing needed; allow longer Retry-After waits on rate limits.
+    "openrouter.ai": Policy(min_interval=0.0, max_retry_after=60),
 }
 
 NCBI_WITH_KEY = {"eutils.ncbi.nlm.nih.gov": Policy(min_interval=0.1)}
@@ -61,11 +63,14 @@ class HttpGateway:
     def get(self, url, params=None) -> httpx.Response:
         return self.request("GET", url, params)
 
-    def post(self, url, json: dict, params=None) -> httpx.Response:
-        """POST a JSON body. Only for read-only search APIs that require POST (CTIS)."""
-        return self.request("POST", url, params, json)
+    def post(self, url, json: dict, params=None, headers=None) -> httpx.Response:
+        """POST a JSON body: search APIs that require POST (CTIS) and LLM calls (llm.py).
 
-    def request(self, method, url, params=None, json=None) -> httpx.Response:
+        Headers carry credentials, so they never reach archive keys, index files or traces.
+        """
+        return self.request("POST", url, params, json, headers)
+
+    def request(self, method, url, params=None, json=None, headers=None) -> httpx.Response:
         host = httpx.URL(url).host
         span = (
             self.tracer.span("http", host, method=method, url=url, params=public_params(params))
@@ -81,14 +86,14 @@ class HttpGateway:
                     return Archive.replayed(entry, body)
                 if self.archive.mode == "replay":
                     raise ArchiveMiss(f"No archived response for {url}", request=None)
-            response = self._fetch(host, method, url, params, json, attributes)
+            response = self._fetch(host, method, url, params, json, headers, attributes)
             attributes.update(cache_hit=False, status=response.status_code)
             attributes["bytes"] = len(response.content)
             if self.archive:
                 self.archived.append(self.archive.store(host, method, url, params, response, json))
             return response
 
-    def _fetch(self, host, method, url, params, json, attributes) -> httpx.Response:
+    def _fetch(self, host, method, url, params, json, headers, attributes) -> httpx.Response:
         policy = self.policies.get(host, Policy())
         for attempt in range(policy.attempts):
             attributes["attempts"] = attempt + 1
@@ -99,7 +104,9 @@ class HttpGateway:
             self.calls += 1
             last = attempt == policy.attempts - 1
             try:
-                response = self.client.request(method, url, params=params, json=json)
+                response = self.client.request(
+                    method, url, params=params, json=json, headers=headers
+                )
                 if response.status_code not in RETRY_STATUSES:
                     return response.raise_for_status()
                 if last:
