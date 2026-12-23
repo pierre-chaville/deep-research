@@ -3,6 +3,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, model_validator
 
+from .verify import QuoteMatch, verify_quote
+
 
 class Record(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -30,9 +32,9 @@ class Evidence(Record):
         examples=["Communication was assessed at each visit."],
     )
 
-    def verify(self, source_text: str) -> None:
-        if self.quote not in source_text:
-            raise ValueError("Excerpt does not occur in the cited source passage")
+    def verify(self, source_text: str) -> QuoteMatch:
+        """Locate the quote in the source text; raise `verify.QuoteNotFound` if it is absent."""
+        return verify_quote(self.quote, source_text)
 
 
 class Population(Record):
