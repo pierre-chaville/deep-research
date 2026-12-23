@@ -2,17 +2,17 @@ import re
 from datetime import date
 
 from ..http import HttpGateway
-from ..models import Population, Study
+from ..models import Population, SourceRecord
 
 TRIALS = "https://clinicaltrials.gov/api/v2"
 
 
-def search(gateway: HttpGateway, query: str, limit: int = 12) -> list[Study]:
+def search(gateway: HttpGateway, query: str, limit: int = 12) -> list[SourceRecord]:
     data = gateway.get(f"{TRIALS}/studies", {"query.term": query, "pageSize": limit}).json()
     return [parse_study(row) for row in data.get("studies", [])]
 
 
-def parse_study(row: dict) -> Study:
+def parse_study(row: dict) -> SourceRecord:
     protocol = row["protocolSection"]
     identity = protocol["identificationModule"]
     nct = identity["nctId"]
@@ -27,7 +27,7 @@ def parse_study(row: dict) -> Study:
             ],
         )
     )
-    return Study(
+    return SourceRecord(
         title=identity["briefTitle"],
         source="ClinicalTrials.gov",
         trial_id=nct,

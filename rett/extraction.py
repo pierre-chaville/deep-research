@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import httpx
 from pydantic import ValidationError
 
-from .models import Evidence, Finding, Population, Record, Study
+from .models import Evidence, Finding, Population, Record, SourceRecord
 from .passages import Passage
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
@@ -65,13 +65,13 @@ class ExtractedStudy(Record):
 
 @dataclass(frozen=True)
 class Extraction:
-    study: Study
+    study: SourceRecord
     field_evidence: dict[str, Evidence]
     model: str
 
 
 def extract(
-    client: httpx.Client, key: str, model: str, study: Study, passages: list[Passage]
+    client: httpx.Client, key: str, model: str, study: SourceRecord, passages: list[Passage]
 ) -> Extraction:
     if not passages:
         raise ExtractionError("The snapshot has no extractable text.")
@@ -122,7 +122,9 @@ def extract(
         raise ExtractionError("The extracted text failed study validation.") from None
 
 
-def ground(study: Study, passages: list[Passage], draft: ExtractedStudy, model: str) -> Extraction:
+def ground(
+    study: SourceRecord, passages: list[Passage], draft: ExtractedStudy, model: str
+) -> Extraction:
     passages_by_locator = {passage.locator: passage for passage in passages}
     field_evidence = {}
     identifier = study.trial_id or (f"PMID:{study.pmid}" if study.pmid else f"DOI:{study.doi}")
@@ -206,5 +208,5 @@ def ground(study: Study, passages: list[Passage], draft: ExtractedStudy, model: 
         for name, value in study.population.model_dump().items():
             if value is not None:
                 field_evidence.pop(f"population.{name}", None)
-    normalized = Study.model_validate(study.model_dump() | updates)
+    normalized = SourceRecord.model_validate(study.model_dump() | updates)
     return Extraction(normalized, field_evidence, model)

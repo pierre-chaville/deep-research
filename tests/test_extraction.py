@@ -4,11 +4,11 @@ import unittest
 import httpx
 
 from rett.extraction import ExtractedStudy, ExtractionError, extract, ground
-from rett.models import Study
+from rett.models import SourceRecord
 from rett.passages import abstract_passages, full_text_passages, trial_passages
 
 # These are synthetic records and findings for the adult communication benchmark.
-STUDY = Study(
+STUDY = SourceRecord(
     title="Synthetic eye-gaze communication study",
     source="PubMed",
     pmid="00000000",
@@ -110,7 +110,7 @@ class ExtractionTests(unittest.TestCase):
             full_text_passages(xml.replace("00000000", "99999999"), STUDY, "PMC00000000")
 
     def test_registry_preserves_planned_outcome_and_result_paths(self):
-        study = Study(
+        study = SourceRecord(
             title="Synthetic trial",
             source="ClinicalTrials.gov",
             trial_id="NCT00000000",

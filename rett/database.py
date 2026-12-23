@@ -12,7 +12,7 @@ from dotenv import dotenv_values
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from .models import CitationEdge, OrgUpdate, Study
+from .models import CitationEdge, OrgUpdate, SourceRecord
 
 if TYPE_CHECKING:
     from .archive import ArchiveEntry
@@ -33,7 +33,7 @@ def setting(name: str) -> str | None:
     return (value or "").strip() or None
 
 
-def study_identifiers(study: Study) -> set[tuple[str, str]]:
+def study_identifiers(study: SourceRecord) -> set[tuple[str, str]]:
     return {
         (kind, value.lower())
         for kind, value in [
@@ -52,7 +52,7 @@ def trial_scheme(trial_id: str | None) -> str:
 EUROPE_PMC_ARTICLE = "https://europepmc.org/article/"
 
 
-def external_id(study: Study) -> str:
+def external_id(study: SourceRecord) -> str:
     """The source's native identifier for a record, falling back to its URL."""
     url = str(study.url)
     if study.source == "PubMed" and study.pmid:
@@ -80,12 +80,12 @@ def recent_snapshots(url: str) -> list:
         ).fetchall()
 
 
-def load_snapshot(url: str, snapshot_id: int) -> Study | None:
+def load_snapshot(url: str, snapshot_id: int) -> SourceRecord | None:
     with psycopg.connect(url, connect_timeout=5) as conn:
         row = conn.execute(
             "SELECT payload FROM source_snapshot WHERE id = %s", (snapshot_id,)
         ).fetchone()
-    return Study.model_validate(row[0]) if row else None
+    return SourceRecord.model_validate(row[0]) if row else None
 
 
 def urls_with_extractions(url: str, study_urls: list[str]) -> list[str]:
@@ -148,14 +148,14 @@ def save_extraction(
         ).fetchone()[0]
 
 
-def save_studies(url: str, studies: list[Study]) -> None:
+def save_studies(url: str, studies: list[SourceRecord]) -> None:
     with psycopg.connect(url, connect_timeout=5) as conn:
         conn.execute("SELECT pg_advisory_xact_lock(%s)", (WRITE_LOCK,))
         for study in studies:
             _save_study(conn, study)
 
 
-def _save_study(conn: psycopg.Connection, study: Study) -> None:
+def _save_study(conn: psycopg.Connection, study: SourceRecord) -> None:
     identifiers = sorted(study_identifiers(study))
     schemes, values = zip(*identifiers)
     matching_ids = [

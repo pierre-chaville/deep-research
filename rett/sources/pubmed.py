@@ -1,14 +1,14 @@
 from xml.etree import ElementTree
 
 from ..http import HttpGateway
-from ..models import Study
+from ..models import SourceRecord
 
 PUBMED = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
 
 
 def search(
     gateway: HttpGateway, query: str, limit: int = 12, api_key: str | None = None
-) -> list[Study]:
+) -> list[SourceRecord]:
     auth = {"api_key": api_key} if api_key else {}
     ids = gateway.get(
         f"{PUBMED}/esearch.fcgi",
@@ -35,7 +35,7 @@ def search(
     )
 
 
-def parse_efetch(xml: bytes) -> list[Study]:
+def parse_efetch(xml: bytes) -> list[SourceRecord]:
     root = ElementTree.fromstring(xml)
     studies = []
     for record in root.findall("PubmedArticle"):
@@ -44,7 +44,7 @@ def parse_efetch(xml: bytes) -> list[Study]:
         title = citation.find("Article/ArticleTitle")
         abstract = citation.findall("Article/Abstract/AbstractText")
         studies.append(
-            Study(
+            SourceRecord(
                 title="".join(title.itertext()),
                 source="PubMed",
                 pmid=pmid,

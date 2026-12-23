@@ -8,7 +8,7 @@ in their shape as a source failure, never as an empty result.
 import re
 
 from ..http import HttpGateway
-from ..models import Population, Study
+from ..models import Population, SourceRecord
 
 CTIS = "https://euclinicaltrials.eu/ctis-public-api"
 PORTAL = "https://euclinicaltrials.eu/search-for-clinical-trials/?lang=en&EUCT="
@@ -16,7 +16,7 @@ CT_NUMBER = re.compile(r"^\d{4}-\d{6}-\d{2}-\d{2}$")
 PAGE = 50
 
 
-def search(gateway: HttpGateway, condition: str, max_pages: int = 20) -> list[Study]:
+def search(gateway: HttpGateway, condition: str, max_pages: int = 20) -> list[SourceRecord]:
     """Trials whose medical condition matches `condition`, newest decision first."""
     studies = []
     for page in range(1, max_pages + 1):
@@ -39,12 +39,12 @@ def search(gateway: HttpGateway, condition: str, max_pages: int = 20) -> list[St
     raise ValueError(f"More than {max_pages} pages of CTIS trials; narrow the condition.")
 
 
-def parse_row(row: dict) -> Study:
+def parse_row(row: dict) -> SourceRecord:
     ct_number = row["ctNumber"]
     if not CT_NUMBER.match(ct_number):
         raise ValueError(f"Unexpected CTIS trial number {ct_number!r}")
     enrolled = row.get("totalNumberEnrolled")
-    return Study(
+    return SourceRecord(
         title=row["ctTitle"],
         source="CTIS",
         trial_id=ct_number,

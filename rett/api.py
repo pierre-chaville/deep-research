@@ -17,14 +17,14 @@ from .database import (
     study_identifiers,
     urls_with_extractions,
 )
-from .models import Evidence, Record, Study
+from .models import Evidence, Record, SourceRecord
 from .sources import Sources
 
 app = FastAPI(title="Rett Research Assistant")
 
 
 class SearchResponse(Record):
-    studies: list[Study]
+    studies: list[SourceRecord]
     unavailable_sources: list[str]
     extraction_urls: list[str] = Field(default_factory=list)
     extraction_availability_error: str | None = None
@@ -36,7 +36,7 @@ class ExtractionResponse(Record):
     model: str
     prompt_version: str
     extracted_at: datetime
-    study: Study
+    study: SourceRecord
     field_evidence: dict[str, Evidence]
 
 

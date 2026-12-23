@@ -6,7 +6,7 @@ Python 3.13, FastAPI, Pydantic v2, httpx, and psycopg 3 against PostgreSQL with 
 
 | Module | Owns | Must not |
 | --- | --- | --- |
-| `models.py` | Pydantic schemas (`Record`, `Study`, `Population`, `Finding`, `Evidence`) | Do I/O |
+| `models.py` | Pydantic schemas (`Record`, `SourceRecord`, `Population`, `Finding`, `Evidence`) | Do I/O |
 | `http.py` | `HttpGateway`: the only outbound HTTP path for sources (spacing, retries) | Parse payloads or touch the database |
 | `sources/` | One module per connector (`pubmed.py`, `europepmc.py`, `trials.py`, `openalex.py`, `biorxiv.py`, `ctis.py`, `rsrt.py`, `irsf.py`; `html_text.py` turns untrusted HTML into text): a fetch function using the gateway plus a pure `parse_*` function. `Sources` in `__init__.py` is the facade callers use | Touch the database or FastAPI |
 | `database.py` | Connection settings, migrations, writes (`save_studies`), identifier reconciliation | Call external APIs |
@@ -19,9 +19,9 @@ Keep this split when adding features. A new external source is a new module in `
 
 - Every model subclasses `Record` (`extra="forbid"`, `strict=True`). Do not relax either setting; send ambiguous input through an explicit conversion instead.
 - Optional fields default to `None`. Never use placeholder strings or invented defaults.
-- `Study` requires at least one of `pmid`, `doi` or `trial_id`. Connectors skip records that have none, as `europe_pmc` does, rather than inventing one.
+- `SourceRecord` requires at least one of `pmid`, `doi` or `trial_id`. Connectors skip records that have none, as `europe_pmc` does, rather than inventing one.
 - `Evidence.identifier` follows the `PMID:`, `DOI:`, `NCT########` or `EU-CT:` pattern. `Evidence.verify(source_text)` must pass before a quote is treated as evidence.
-- `Study.source` is a closed `Literal`. Adding a source means extending it.
+- `SourceRecord.source` is a closed `Literal`. Adding a source means extending it.
 
 ## External sources
 

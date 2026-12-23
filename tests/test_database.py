@@ -22,10 +22,10 @@ from rett.database import (
     study_identifiers,
     urls_with_extractions,
 )
-from rett.models import CitationEdge, OrgUpdate, Study, WorkRef
+from rett.models import CitationEdge, OrgUpdate, SourceRecord, WorkRef
 
 # All identifiers below are synthetic.
-TRIAL = Study(
+TRIAL = SourceRecord(
     title="Trial",
     source="ClinicalTrials.gov",
     trial_id="NCT00000001",
@@ -43,7 +43,7 @@ class IdentityTests(unittest.TestCase):
         self.assertEqual(external_id(TRIAL), "NCT00000001")
         ctis_trial = TRIAL.model_copy(update={"source": "CTIS", "trial_id": "2024-500001-00-00"})
         self.assertEqual(external_id(ctis_trial), "2024-500001-00-00")
-        pubmed = Study(
+        pubmed = SourceRecord(
             title="Paper", source="PubMed", pmid="1", url="https://pubmed.ncbi.nlm.nih.gov/1/"
         )
         self.assertEqual(external_id(pubmed), "1")
@@ -72,14 +72,14 @@ class PersistenceTests(unittest.TestCase):
         url = make_conninfo(base_url, options=f"-csearch_path={schema},public")
         migrate(url)
         migrate(url)
-        pubmed = Study(
+        pubmed = SourceRecord(
             title="Communication",
             source="PubMed",
             pmid="123",
             url="https://pubmed.ncbi.nlm.nih.gov/123/",
             abstract="Initial abstract",
         )
-        europe = Study(
+        europe = SourceRecord(
             title="Communication",
             source="Europe PMC",
             doi="10.1234/Example",

@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from xml.etree import ElementTree
 
-from .models import Study
+from .models import SourceRecord
 
 
 @dataclass(frozen=True)
@@ -12,12 +12,12 @@ class Passage:
     quantitative: bool = False
 
 
-def abstract_passages(study: Study) -> list[Passage]:
+def abstract_passages(study: SourceRecord) -> list[Passage]:
     locator = "Brief summary" if study.trial_id else "Abstract"
     return [Passage(locator, study.abstract, str(study.url))] if study.abstract else []
 
 
-def full_text_passages(xml: str, study: Study, pmcid: str) -> list[Passage]:
+def full_text_passages(xml: str, study: SourceRecord, pmcid: str) -> list[Passage]:
     root = ElementTree.fromstring(xml)
     article_ids = {
         (node.get("pub-id-type"), (node.text or "").strip().lower())
@@ -50,7 +50,7 @@ def full_text_passages(xml: str, study: Study, pmcid: str) -> list[Passage]:
     return passages
 
 
-def trial_passages(payload: dict, study: Study) -> list[Passage]:
+def trial_passages(payload: dict, study: SourceRecord) -> list[Passage]:
     protocol = payload["protocolSection"]
     if protocol["identificationModule"]["nctId"] != study.trial_id:
         raise ValueError("The registry response does not match the snapshot trial ID.")

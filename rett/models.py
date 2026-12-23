@@ -110,7 +110,7 @@ class Finding(Record):
     )
 
 
-class Study(Record):
+class SourceRecord(Record):
     title: str = Field(
         min_length=1,
         description="Title of the publication or registry record.",
@@ -192,7 +192,7 @@ class Study(Record):
     @model_validator(mode="after")
     def require_identifier(self):
         if not (self.pmid or self.doi or self.trial_id):
-            raise ValueError("Study requires a PMID, DOI, or trial ID")
+            raise ValueError("A source record requires a PMID, DOI, or trial ID")
         return self
 
 

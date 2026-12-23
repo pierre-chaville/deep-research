@@ -1,12 +1,12 @@
 from ..http import HttpGateway
-from ..models import CitationEdge, CitationResult, Study, WorkRef
+from ..models import CitationEdge, CitationResult, SourceRecord, WorkRef
 
 EUROPE_PMC = "https://www.ebi.ac.uk/europepmc/webservices/rest"
 PAGE = 25
 LISTS = {"references": ("referenceList", "reference"), "citations": ("citationList", "citation")}
 
 
-def search(gateway: HttpGateway, query: str, limit: int = 12) -> list[Study]:
+def search(gateway: HttpGateway, query: str, limit: int = 12) -> list[SourceRecord]:
     return parse_search(
         gateway.get(
             f"{EUROPE_PMC}/search",
@@ -20,9 +20,9 @@ def search(gateway: HttpGateway, query: str, limit: int = 12) -> list[Study]:
     )
 
 
-def parse_search(payload: dict) -> list[Study]:
+def parse_search(payload: dict) -> list[SourceRecord]:
     return [
-        Study(
+        SourceRecord(
             title=row["title"],
             source="Europe PMC",
             pmid=row.get("pmid"),
