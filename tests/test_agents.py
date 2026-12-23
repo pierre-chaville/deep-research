@@ -5,10 +5,12 @@ All records, identifiers and quotes are synthetic (PMID 1 and 2 are placeholders
 
 import json
 import tempfile
+import threading
 import unittest
 from itertools import count
 from pathlib import Path
 
+import httpx
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 from langchain_core.tools import ToolException
@@ -18,7 +20,7 @@ from rett.agents import orchestrator
 from rett.agents.budget import BudgetExhausted, BudgetGuard, BudgetLimits
 from rett.agents.records import Plan, SubQuestion
 from rett.agents.report import check_report, fallback_report
-from rett.agents.tools import RunContext, build_tools
+from rett.agents.tools import RunContext, build_tools, describe_error
 from rett.agents.workspace import Workspace
 from rett.models import CitationEdge, CitationResult, SourceRecord, WorkRef
 
@@ -137,6 +139,16 @@ class ToolTests(unittest.TestCase):
         passages = self.run_tool("get_passages", identifier="pmid:1")["passages"]
         self.assertEqual(passages[0]["locator"], "Abstract")
 
+    def test_source_failures_name_the_status_and_server_message(self):
+        request = httpx.Request("GET", "https://example.test/studies")
+        response = httpx.Response(400, text="Error parsing query:\n Too complicated query")
+        error = httpx.HTTPStatusError("400", request=request, response=response)
+        self.assertEqual(
+            describe_error(error),
+            'HTTPStatusError 400; server said: "Error parsing query: Too complicated query"',
+        )
+        self.assertEqual(describe_error(httpx.ReadTimeout("slow")), "ReadTimeout")
+
     def test_evidence_is_verified_deduplicated_and_labelled(self):
         self.run_tool("search_literature", query="Rett", sources=["pubmed"])
         [passage] = self.run_tool("get_passages", identifier="PMID:1")["passages"]
@@ -208,6 +220,37 @@ class ToolTests(unittest.TestCase):
         self.assertIn(
             "add a branch", self.ctx.workspace.path("plan.md").read_text(encoding="utf-8")
         )
+
+
+class WorkspaceTests(unittest.TestCase):
+    def test_parallel_reads_and_writes_do_not_collide(self):
+        # Sub-agents run tools in threads; on Windows an open reader blocks os.replace.
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        ws = Workspace(Path(tmp.name))
+        ws.write_json("state.json", {"n": 0})
+        errors = []
+
+        def write():
+            try:
+                for n in range(200):
+                    ws.write_json("state.json", {"n": n})
+            except OSError as error:
+                errors.append(error)
+
+        def read():
+            try:
+                for _ in range(200):
+                    self.assertIn("n", ws.read_json("state.json"))
+            except (OSError, ValueError) as error:
+                errors.append(error)
+
+        threads = [threading.Thread(target=f) for f in (write, write, read, read)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(errors, [])
 
 
 class BudgetAndReportTests(unittest.TestCase):
@@ -445,6 +488,49 @@ class EndToEndTests(unittest.TestCase):
         report = ctx.workspace.path("report.md").read_text(encoding="utf-8")
         self.assertIn("Deterministic fallback report", report)
         self.assertTrue(ctx.workspace.state()["fallback"])
+
+    def test_provider_error_ends_the_run_with_the_fallback_report(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        ctx = make_context(Path(tmp.name))
+
+        class FailingModel(ScriptedModel):
+            def _generate(self, *args, **kwargs):
+                raise httpx.ReadTimeout("The read operation timed out")
+
+        model = FailingModel(messages=iter([]))
+        stop = orchestrator.run(
+            ctx.workspace,
+            ctx.sources,
+            orchestrator.RoleModel(model, "synthetic/sol"),
+            orchestrator.RoleModel(model, "synthetic/luna"),
+            provider_errors=(httpx.HTTPError,),
+        )
+        self.assertIn("model provider error (ReadTimeout", stop)
+        self.assertEqual(ctx.workspace.state()["stop_reason"], stop)
+        report = ctx.workspace.path("report.md").read_text(encoding="utf-8")
+        self.assertIn("Deterministic fallback report", report)
+        self.assertTrue(ctx.workspace.state()["fallback"])
+
+    def test_unlisted_errors_still_propagate_after_the_fallback_report(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        ctx = make_context(Path(tmp.name))
+
+        class FailingModel(ScriptedModel):
+            def _generate(self, *args, **kwargs):
+                raise RuntimeError("unexpected")
+
+        model = FailingModel(messages=iter([]))
+        with self.assertRaises(RuntimeError):
+            orchestrator.run(
+                ctx.workspace,
+                ctx.sources,
+                orchestrator.RoleModel(model, "synthetic/sol"),
+                orchestrator.RoleModel(model, "synthetic/luna"),
+                provider_errors=(httpx.HTTPError,),
+            )
+        self.assertTrue(ctx.workspace.path("report.md").exists())
 
 
 if __name__ == "__main__":

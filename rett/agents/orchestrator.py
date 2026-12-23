@@ -276,8 +276,14 @@ def run(
     orchestrator: RoleModel,
     subagent: RoleModel,
     resume: bool = False,
+    provider_errors: tuple[type[Exception], ...] = (),
 ) -> str:
-    """Run (or resume) the investigation; always leaves a report.md. Returns the stop reason."""
+    """Run (or resume) the investigation; always leaves a report.md. Returns the stop reason.
+
+    provider_errors are the model client's failure types (the caller knows the provider). Such
+    a failure ends the run with a recorded stop reason and the fallback report instead of a
+    traceback; the run can be resumed.
+    """
     meta = ws.read_json("run.json")
     guard = BudgetGuard(BudgetLimits.model_validate(meta["limits"]), ws.read_json("budget.json"))
     ctx = RunContext(ws, sources, guard, meta)
@@ -304,6 +310,12 @@ def run(
         )
     except GraphRecursionError:
         stop_reason = "fallback: step limit reached"
+    except provider_errors as error:
+        detail = " ".join(str(error).split())[:200]
+        stop_reason = (
+            f"fallback: model provider error ({type(error).__name__}: {detail}); "
+            "resume with research resume"
+        )
     except KeyboardInterrupt:
         stop_reason = "interrupted (resume with research resume)"
         raise

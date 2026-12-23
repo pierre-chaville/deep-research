@@ -204,6 +204,7 @@ def research_models() -> dict[str, str]:
 def run_research(ws, parser, resume: bool) -> None:
     # Imported here so the other commands do not load LangChain.
     from langchain_openrouter import ChatOpenRouter
+    from openrouter.errors import OpenRouterError
 
     from .agents import orchestrator
 
@@ -217,7 +218,8 @@ def run_research(ws, parser, resume: bool) -> None:
             api_key=key,
             app_title="Rett Research Assistant",
             app_url="",
-            timeout=180,
+            # langchain-openrouter takes the timeout in milliseconds (SDK timeout_ms).
+            timeout=180_000,
             max_retries=2,
         )
         return orchestrator.RoleModel(model, model_id)
@@ -232,7 +234,12 @@ def run_research(ws, parser, resume: bool) -> None:
         )
         try:
             stop = orchestrator.run(
-                ws, sources, role(models["orchestrator"]), role(models["subagent"]), resume
+                ws,
+                sources,
+                role(models["orchestrator"]),
+                role(models["subagent"]),
+                resume,
+                provider_errors=(OpenRouterError, httpx.HTTPError),
             )
         finally:
             if url := database_url():

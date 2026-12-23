@@ -59,6 +59,8 @@ Resume rebuilds the agent and sends the plan and the last wave metrics; it does 
 - Rhythm enforced by code: `task` is refused until the plan exists, and again after each `end_wave` until `plan_revise` is called.
 - `end_wave` computes `novel_paper_ratio` and `novel_claim_ratio` (claim key: subject, endpoint domain, evidence basis, direction). Saturated: both below 0.10 for 2 consecutive waves. Covered: every active sub-question has a ledger entry and a check, or is an `evidence_gap` with valid search IDs. `write_report` is refused until `end_wave` recommends stopping or a budget is exhausted.
 - Budgets: wall clock, cost (OpenRouter-reported cost, else `config/models.toml` prices), API calls (gateway count), citation depth, sub-agent spawns. At 80 % tool results carry a warning; at 100 % expansion tools and `task` refuse; at 110 % cost or time `BudgetMiddleware` ends the graph before the next model call and `run` writes the deterministic fallback report from the ledger. `stop_reason` is always recorded.
+- Model provider failures: the caller passes the client's exception types as `run(..., provider_errors=...)` (the CLI passes `OpenRouterError` and `httpx.HTTPError`). Such a failure ends the run with the fallback report and a `model provider error` stop reason; resume the run afterwards. Any other exception still propagates after the fallback report is written.
+- `ChatOpenRouter(timeout=...)` is in milliseconds (it maps to the SDK's `timeout_ms`). A value in seconds gives sub-second timeouts that are retried for minutes.
 
 ## Report provenance
 

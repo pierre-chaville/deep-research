@@ -11,6 +11,7 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+import httpx
 from langchain_core.tools import StructuredTool, ToolException
 
 from ..extraction import evidence_identifier, publication_status
@@ -51,6 +52,20 @@ from .report import (
     render_searches,
 )
 from .workspace import Workspace, now, passage_id
+
+
+def describe_error(error: Exception) -> str:
+    """Name a source failure so the agent can react (e.g. shorten a rejected query).
+
+    For HTTP status errors this includes the status and a short excerpt of the server's
+    message, which is untrusted text, kept short and labelled as the server's.
+    """
+    if isinstance(error, httpx.HTTPStatusError):
+        message = " ".join(error.response.text.split())[:120]
+        detail = f'; server said: "{message}"' if message else ""
+        return f"{type(error).__name__} {error.response.status_code}{detail}"
+    return type(error).__name__
+
 
 RELEVANT = re.compile(r"\brett\b|\bmecp2\b", re.IGNORECASE)
 EXPAND_LIMIT = 50  # edges fetched per node and direction
@@ -240,7 +255,7 @@ def build_tools(ctx: RunContext, recorded_by: str) -> dict[str, StructuredTool]:
                 except SOURCE_ERRORS as error:
                     search_ids.append(
                         log_search(
-                            state, "search_literature", label, query, 0, type(error).__name__
+                            state, "search_literature", label, query, 0, describe_error(error)
                         )
                     )
                     continue
@@ -307,7 +322,7 @@ def build_tools(ctx: RunContext, recorded_by: str) -> dict[str, StructuredTool]:
                                 "OpenAlex",
                                 f"{direction} of {key}",
                                 0,
-                                type(error).__name__,
+                                describe_error(error),
                             )
                         )
                         if not key.startswith("PMID:"):
@@ -325,7 +340,7 @@ def build_tools(ctx: RunContext, recorded_by: str) -> dict[str, StructuredTool]:
                                     "Europe PMC",
                                     f"{direction} of {key}",
                                     0,
-                                    type(fallback).__name__,
+                                    describe_error(fallback),
                                 )
                             )
                             continue
@@ -398,7 +413,7 @@ def build_tools(ctx: RunContext, recorded_by: str) -> dict[str, StructuredTool]:
                 record = records[0]
                 passages = abstract_passages(record)
         except SOURCE_ERRORS as error:
-            raise ToolException(f"Could not fetch {identifier}: {type(error).__name__}.") from None
+            raise ToolException(f"Could not fetch {identifier}: {describe_error(error)}.") from None
         if record_identifier(record) != identifier and kind != "DOI":
             raise ToolException(f"The source returned a different record for {identifier}.")
         ws.save_source(identifier, record, stored_passages(identifier, passages))
@@ -452,7 +467,7 @@ def build_tools(ctx: RunContext, recorded_by: str) -> dict[str, StructuredTool]:
                 passages = full_text_passages(xml, record, pmcid)
             except SOURCE_ERRORS as error:
                 raise ToolException(
-                    f"No matching open-access full text for {identifier} ({type(error).__name__})."
+                    f"No matching open-access full text for {identifier} ({describe_error(error)})."
                 ) from None
             ws.save_source(identifier, None, stored_passages(identifier, passages))
         sections = sorted({item.section for item in passages})

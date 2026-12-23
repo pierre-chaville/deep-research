@@ -2,7 +2,8 @@
 
 Code owns every structured file. The agents' built-in file tools may write only under
 `notes/` (see orchestrator.PERMISSIONS). JSON files are replaced atomically; JSONL logs are
-append-only. One lock serializes all writes, because sub-agents can run tools in parallel.
+append-only. One lock serializes all reads and writes, because sub-agents run tools in
+parallel threads, and on Windows a file another thread is reading cannot be replaced.
 """
 
 import hashlib
@@ -10,6 +11,7 @@ import json
 import os
 import re
 import threading
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -19,6 +21,9 @@ from .records import Check, LedgerEntry, Plan, SearchLog
 
 RUNS = ROOT / "runs"
 RUN_ID = re.compile(r"^\d{8}T\d{6}Z-[0-9a-f]{6}$")
+# Other processes (indexers, antivirus, editors) may hold a file open briefly on Windows.
+REPLACE_ATTEMPTS = 5
+REPLACE_DELAY_SECONDS = 0.2
 
 
 def new_run_id() -> str:
@@ -56,9 +61,14 @@ class Workspace:
     def path(self, name: str) -> Path:
         return self.root / name
 
+    def read_text(self, name: str) -> str | None:
+        with self.lock:
+            path = self.path(name)
+            return path.read_text(encoding="utf-8") if path.exists() else None
+
     def read_json(self, name: str, default=None):
-        path = self.path(name)
-        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else default
+        text = self.read_text(name)
+        return default if text is None else json.loads(text)
 
     def write_json(self, name: str, value) -> None:
         self.write_text(name, json.dumps(value, ensure_ascii=False, indent=2, default=str))
@@ -68,18 +78,24 @@ class Workspace:
             path = self.path(name)
             temporary = path.with_name(path.name + ".tmp")
             temporary.write_text(text, encoding="utf-8")
-            os.replace(temporary, path)
+            for attempt in range(REPLACE_ATTEMPTS):
+                try:
+                    os.replace(temporary, path)
+                    return
+                except PermissionError:
+                    if attempt == REPLACE_ATTEMPTS - 1:
+                        raise
+                    time.sleep(REPLACE_DELAY_SECONDS)
 
     def append_jsonl(self, name: str, record) -> None:
         with self.lock, self.path(name).open("a", encoding="utf-8") as file:
             file.write(record.model_dump_json() + "\n")
 
     def read_jsonl(self, name: str, model) -> list:
-        path = self.path(name)
-        if not path.exists():
+        text = self.read_text(name)
+        if text is None:
             return []
-        lines = path.read_text(encoding="utf-8").splitlines()
-        return [model.model_validate_json(line) for line in lines if line.strip()]
+        return [model.model_validate_json(line) for line in text.splitlines() if line.strip()]
 
     # State shared by tools (wave counters, IDs, saturation history).
     def state(self) -> dict:
@@ -108,7 +124,10 @@ class Workspace:
 
     # Plan.
     def plan(self) -> Plan:
-        return Plan.model_validate_json(self.path("plan.json").read_text(encoding="utf-8"))
+        text = self.read_text("plan.json")
+        if text is None:
+            raise FileNotFoundError(f"No plan.json in {self.root}.")
+        return Plan.model_validate_json(text)
 
     def save_plan(self, plan: Plan) -> None:
         self.write_text("plan.json", plan.model_dump_json(indent=2))
@@ -140,8 +159,10 @@ class Workspace:
         return self.read_json(f"sources/{store_key(identifier)}.json")
 
     def find_passage(self, wanted: str) -> tuple[dict, dict] | None:
-        for path in sorted((self.root / "sources").glob("*.json")):
-            source = json.loads(path.read_text(encoding="utf-8"))
+        with self.lock:
+            names = sorted(path.name for path in (self.root / "sources").glob("*.json"))
+        for name in names:
+            source = self.read_json(f"sources/{name}")
             for item in source["passages"]:
                 if item["id"] == wanted:
                     return source, item
