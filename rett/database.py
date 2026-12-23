@@ -551,6 +551,47 @@ def save_org_updates(url: str, updates: Iterable[OrgUpdate]) -> None:
         )
 
 
+def vector_literal(vector: list[float]) -> str:
+    """pgvector text input, so no client-side vector adapter is needed."""
+    return "[" + ",".join(repr(float(value)) for value in vector) + "]"
+
+
+def passages_without_embedding(
+    url: str, model: str, min_characters: int, limit: int
+) -> list[tuple[int, str]]:
+    with psycopg.connect(url, connect_timeout=5) as conn:
+        return conn.execute(
+            """
+            SELECT passage.id, passage.passage FROM evidence_passage AS passage
+            WHERE length(passage.passage) >= %s
+              AND NOT EXISTS (
+                  SELECT 1 FROM passage_embedding AS embedding
+                  WHERE embedding.passage_id = passage.id AND embedding.model = %s
+              )
+            ORDER BY passage.id LIMIT %s
+            """,
+            (min_characters, model, limit),
+        ).fetchall()
+
+
+def save_embeddings(
+    url: str, model: str, dimensions: int, rows: list[tuple[int, str, list[float]]]
+) -> None:
+    """Store (passage_id, input_sha256, vector) rows; an existing embedding is kept."""
+    with psycopg.connect(url, connect_timeout=5) as conn, conn.cursor() as cursor:
+        cursor.executemany(
+            """
+            INSERT INTO passage_embedding (passage_id, model, embedding, dimensions, input_sha256)
+            VALUES (%s, %s, %s::vector, %s, %s)
+            ON CONFLICT (passage_id, model) DO NOTHING
+            """,
+            [
+                (passage_id, model, vector_literal(vector), dimensions, digest)
+                for passage_id, digest, vector in rows
+            ],
+        )
+
+
 def _merge_studies(conn: psycopg.Connection, target: int, duplicate: int) -> None:
     conn.execute(
         """

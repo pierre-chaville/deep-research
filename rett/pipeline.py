@@ -3,6 +3,10 @@
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
+from xml.etree import ElementTree
+
+import httpx
+from pydantic import ValidationError
 
 from .database import load_snapshot, reusable_run, run_passages, save_extraction_run
 from .extraction import PROMPT_VERSION, SCHEMA_VERSION, ExtractionError, extract, source_digest
@@ -92,3 +96,36 @@ def retry_run(db_url: str, run_id: int, llm: OpenRouter, model: str) -> RunSumma
     return extract_snapshot(
         db_url, snapshot_id, llm, model, [Passage(**row) for row in rows], force=True
     )
+
+
+# Same per-source failures the API reports as unavailable sources.
+SOURCE_ERRORS = (httpx.HTTPError, ElementTree.ParseError, ValidationError, KeyError, ValueError)
+INGEST_SOURCES = {
+    "pubmed": "PubMed",
+    "europe-pmc": "Europe PMC",
+    "trials": "ClinicalTrials.gov",
+    "ctis": "CTIS",
+}
+
+
+def ingest(
+    sources: Sources, query: str, names: list[str], limit: int
+) -> tuple[list[SourceRecord], list[str]]:
+    """Search each named source. Returns the records and the sources that failed.
+
+    `limit` caps PubMed, Europe PMC and ClinicalTrials.gov results. CTIS is searched by
+    medical condition and returns every match (it pages to its own cap and raises beyond it).
+    """
+    connectors = {
+        "pubmed": lambda: sources.pubmed(query, limit),
+        "europe-pmc": lambda: sources.europe_pmc(query, limit),
+        "trials": lambda: sources.trials(query, limit),
+        "ctis": lambda: sources.ctis(query),
+    }
+    records, unavailable = [], []
+    for name in names:
+        try:
+            records.extend(connectors[name]())
+        except SOURCE_ERRORS:
+            unavailable.append(INGEST_SOURCES[name])
+    return records, unavailable

@@ -59,6 +59,25 @@ Apply the migrations, run a literature search to save a record, then choose its 
 
 Sources over the input budget are rejected with an actionable error. Quote verification checks that the text and its location exist in the source; whether the source supports a broader scientific interpretation still requires review.
 
+## Build and query the knowledge base
+
+`python -m rett` groups the operator commands. `python -m rett extract` takes the same options as `rett.extract`.
+
+```powershell
+.venv/Scripts/python -m rett migrate
+.venv/Scripts/python -m rett ingest --query "Rett syndrome communication" --source pubmed trials --limit 50
+.venv/Scripts/python -m rett extract --pending --limit 20 --max-cost 0.50
+.venv/Scripts/python -m rett embed
+.venv/Scripts/python -m rett kb query --text "eye-gaze communication" --age-group adult
+.venv/Scripts/python -m rett kb compare --rows modality --cols endpoint_domain --evidence-basis human
+.venv/Scripts/python -m rett kb compare --rows modality --cols evidence_basis --format csv
+```
+
+- `ingest` searches PubMed, Europe PMC, ClinicalTrials.gov and CTIS (by medical condition), saves the records and indexes the archived responses. Failed sources are listed, never silently skipped.
+- `embed` sends stored passages (public source text only) to `RETT_MODEL_EMBEDDING` through OpenRouter and stores 1536-dimension vectors. Passages under 40 characters are skipped and long ones are embedded from their first 6,000 characters.
+- `kb query` combines full-text and semantic rankings (reciprocal rank fusion), optionally restricted by the extraction vocabularies. Each hit shows its evidence class labels, or "not extracted yet". `--no-semantic` avoids the embedding call for the query text.
+- `kb compare` counts studies with an accepted extraction per pair of values, split by evidence basis. Counts cover only what has been ingested and extracted: an empty cell is not evidence that no study exists.
+
 ## Verify
 
 ```powershell

@@ -16,7 +16,10 @@ Python 3.13, FastAPI, Pydantic v2, httpx, and psycopg 3 against PostgreSQL with 
 | `database.py` | Connection settings, migrations, writes (`save_studies`), identifier reconciliation | Call external APIs |
 | `api.py` | HTTP routes, request validation, mapping failures to HTTP responses | Contain parsing or SQL |
 | `migrate.py` | CLI wrapper around `database.migrate` | |
-| `extract.py` | `rett.extract` operator command over `pipeline.py` | Contain extraction logic |
+| `extract.py` | `rett.extract` operator command over `pipeline.py` (also `python -m rett extract`) | Contain extraction logic |
+| `embeddings.py` | Module B job: embed stored passages (`evidence_passage` only) | Embed anything but public source text |
+| `kb.py` | Read side: hybrid search (SQL filters + full-text + vector, fused by reciprocal rank) and comparison matrices over `current_extraction` | Write to the database |
+| `cli.py`, `__main__.py` | `python -m rett migrate / ingest / extract / embed / kb query / kb compare` | Contain business logic |
 
 Keep this split when adding features. A new external source is a new module in `sources/`, exposed through a `Sources` method. Keep HTTP handling out of the connectors. If an application or service layer becomes necessary, for example for the research orchestrator or the watch job, add it as a separate module rather than growing `api.py`.
 
@@ -52,6 +55,8 @@ Keep this split when adding features. A new external source is a new module in `
 - Writes are idempotent. Snapshots deduplicate on `(source, external_id, content_hash)`, and identifiers are lowercased in `study_identifiers`. Preserve both properties.
 - Identifier schemes in `study_identifier` are `pmid`, `doi`, `nct` and `euct` (`trial_scheme`). Snapshots store the source's native ID in `external_id` (`external_id()`).
 - Module B tables (migration 006): `extraction_run` (one row per attempt, `accepted` or `quarantined`, with schema and prompt versions, requested and reported model, input hash, `passage_ids`, tokens, cost and the `StudyExtraction` JSON in `result`), typed copies for queries (`extracted_study`, `extracted_intervention`, `extracted_mechanism`, `extracted_finding`, `field_evidence`) and `extraction_quarantine`. `save_extraction_run` writes all of them in one transaction. The `current_extraction` view is the latest accepted run per study; read through it. The legacy `study_extraction` table (schema version 1) is no longer written.
+- `passage_embedding` keeps an untyped `vector` column with `model`, `dimensions` and `input_sha256`. Each embedding model gets a partial HNSW expression index at its dimension (migration 007: `google/gemini-embedding-001`, 1536, cosine). Queries must cast with the same expression (`embedding::vector(1536)`) and filter on `model`, as `kb.query` does. Vectors are passed as pgvector text literals (`vector_literal`); there is no pgvector Python adapter.
+- `kb.py` reports scope with its results: counts cover ingested and extracted records only. Keep the "empty is not absence" wording in any new output.
 - `evidence_passage` rows are unique on `(snapshot_id, locator, text_sha256)` and carry `url`, `section` and `quantitative`; write them with `_save_passage`.
 - Bump `extraction.SCHEMA_VERSION` when `StudyExtraction` or the draft schema changes, and `PROMPT_VERSION` when the prompt changes. `snapshots_to_extract` then lists the stale studies.
 - `raw_response` indexes the archived bodies (`save_raw_responses`); the bodies stay on disk. `citation_edge` stores edges keyed by `WorkRef.key()`, so cited works need not be saved studies; resolve them by joining `study_identifier`. The legacy `citation` table is unused by new code.
