@@ -221,6 +221,7 @@ def _poll_literature(watch: Watch, source: str, start: datetime, end: datetime):
 # Step 2.
 def step_poll(watch: Watch, results: dict) -> dict:
     polls = {}
+    claimed: set[int] = set()  # studies already listed this week by an earlier source
     for source in watch.config.sources:
         if source == "clinicaltrials":
             continue  # the trials step polls and diffs ClinicalTrials.gov
@@ -242,13 +243,20 @@ def step_poll(watch: Watch, results: dict) -> dict:
         polls[source] = {"status": "ok", "results": len(fetched)} | (
             _save_org(watch, results, fetched)
             if source in ORG_SOURCES
-            else _save_records(watch, results, fetched)
+            else _save_records(watch, results, fetched, claimed)
         )
     return {"polls": polls}
 
 
-def _save_records(watch: Watch, results: dict, records: list[SourceRecord]) -> dict:
+def _save_records(
+    watch: Watch, results: dict, records: list[SourceRecord], claimed: set[int]
+) -> dict:
+    """A study found by several sources (PubMed and Europe PMC) is listed, and extracted,
+    once: under the first source that reports it."""
     new, updated = _classify(watch, results, records, save_studies(watch.url, records))
+    new = [item for item in new if item["study_id"] not in claimed]
+    updated = [item for item in updated if item["study_id"] not in claimed]
+    claimed.update(item["study_id"] for item in new + updated)
     return {"new": new, "updated": updated}
 
 

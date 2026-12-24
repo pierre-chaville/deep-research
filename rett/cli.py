@@ -468,8 +468,9 @@ def cmd_watch_run(args, parser) -> None:
                 "failed_sources": sorted(
                     name for name, poll in polls.items() if poll.get("status") == "failed"
                 ),
-                # Includes every record of a registry's first poll; the digest separates those.
-                "records_stored_first_time": sum(
+                # Records new to the watch, including every record of a registry's first
+                # poll; the digest separates those.
+                "new_records": sum(
                     len(poll.get("new", [])) for poll in polls.values()
                 ),
                 "extraction": {

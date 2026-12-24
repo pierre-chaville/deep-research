@@ -168,7 +168,10 @@ def relate(new: list[dict], existing: list[dict]) -> list[dict]:
     relations = []
     for finding in new:
         for key in finding_keys(finding):
-            matches = [item for item in by_key.get(key, []) if item["run_id"] != finding["run_id"]]
+            # A study is not compared with itself (its own run, or a re-extraction of it).
+            matches = [
+                item for item in by_key.get(key, []) if item["identifier"] != finding["identifier"]
+            ]
             mine = significance_class(finding.get("significance"))
             if not matches:
                 relations.append(

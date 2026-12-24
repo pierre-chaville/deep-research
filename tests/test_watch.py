@@ -233,6 +233,9 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(by_relation["challenges", 9]["existing"][0]["run_id"], 2)
         self.assertEqual(by_relation["related", 9]["existing"][0]["run_id"], 3)
         self.assertEqual(by_relation["extends", 8]["existing"], [])
+        # A re-extraction of a stored study is not compared with the study itself.
+        again = finding(10, "p = 0.40") | {"identifier": "PMID:1"}
+        self.assertEqual([r["existing"] for r in relate([again], [finding(1, "p = 0.01")])], [[]])
         # A finding without an endpoint domain has no key and is not compared.
         self.assertEqual(relate([finding(7, "p = 0.01", domain=None)], stored), [])
 
@@ -373,8 +376,11 @@ class SyntheticRegistry:
             )
         if host == "eutils.ncbi.nlm.nih.gov":
             return httpx.Response(200, content=pubmed_xml(*request.url.params["id"].split(",")))
-        if host == "www.ebi.ac.uk":
-            return httpx.Response(200, json={"resultList": {"result": []}, "nextCursorMark": "*"})
+        if host == "www.ebi.ac.uk":  # Europe PMC also indexes PMID 1
+            row = {"id": "1", "source": "MED", "pmid": "1", "title": "Synthetic paper 1"}
+            return httpx.Response(
+                200, json={"resultList": {"result": [row]}, "nextCursorMark": "*"}
+            )
         if host == "api.biorxiv.org" and "/medrxiv/" in path:
             return httpx.Response(404, text="not found")
         if host == "api.biorxiv.org":
@@ -453,6 +459,8 @@ class TwoWeekReplayTests(unittest.TestCase):
         self.assertEqual(
             [i["identifier"] for i in week1["poll"]["polls"]["pubmed"]["new"]], ["PMID:1"]
         )
+        # Found by both PubMed and Europe PMC: listed (and extracted) once, under PubMed.
+        self.assertEqual(week1["poll"]["polls"]["europe-pmc"]["new"], [])
         self.assertEqual(week1["poll"]["polls"]["medrxiv"]["status"], "failed")
         self.assertNotIn("medrxiv", week1["watermarks"]["advanced"])
         self.assertEqual(
