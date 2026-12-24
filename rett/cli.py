@@ -24,7 +24,7 @@ from .database import (
 )
 from .embeddings import embed_pending
 from .http import HttpGateway
-from .llm import DEFAULT_EMBEDDING_MODEL, LLMError, OpenRouter
+from .llm import DEFAULT_EMBEDDING_MODEL, LLMError, OpenRouter, research_models
 from .pipeline import INGEST_SOURCES, extract_snapshot, gather_passages, ingest
 from .sources import Sources
 from .telemetry import Tracer
@@ -201,17 +201,6 @@ def add_filters(parser: argparse.ArgumentParser) -> None:
         group.add_argument(f"--{name.replace('_', '-')}", dest=name, choices=get_args(vocabulary))
 
 
-DEFAULT_ORCHESTRATOR_MODEL = "openai/gpt-6.2-sol"
-DEFAULT_SUBAGENT_MODEL = "openai/gpt-6-luna"
-
-
-def research_models() -> dict[str, str]:
-    return {
-        "orchestrator": setting("RETT_MODEL_ORCHESTRATOR") or DEFAULT_ORCHESTRATOR_MODEL,
-        "subagent": setting("RETT_MODEL_SUBAGENT") or DEFAULT_SUBAGENT_MODEL,
-    }
-
-
 def run_research(ws, parser, resume: bool) -> None:
     # Imported here so the other commands do not load LangChain.
     from langchain_openrouter import ChatOpenRouter
@@ -302,6 +291,20 @@ def cmd_research_resume(args, parser) -> None:
     except FileNotFoundError as error:
         parser.error(str(error))
     run_research(ws, parser, resume=True)
+
+
+def cmd_research_launch(args, parser) -> None:
+    """Run a workspace that was created but never started (the web app creates it first,
+    so it knows the run ID before the background process begins)."""
+    from .agents.workspace import Workspace
+
+    try:
+        ws = Workspace.open(args.run_id)
+    except FileNotFoundError as error:
+        parser.error(str(error))
+    if ws.read_json("budget.json") is not None or ws.state()["waves"]:
+        parser.error(f"Run {args.run_id} has already started; use `research resume`.")
+    run_research(ws, parser, resume=False)
 
 
 def cmd_research_status(args, parser) -> None:
@@ -575,6 +578,11 @@ def build_parser() -> argparse.ArgumentParser:
     resume_parser = research_commands.add_parser("resume", help="Resume a run from its files")
     resume_parser.add_argument("run_id")
     resume_parser.set_defaults(handler=cmd_research_resume, parser=resume_parser)
+    launch_parser = research_commands.add_parser(
+        "launch", help="Run a created but not yet started run (used by the web app)"
+    )
+    launch_parser.add_argument("run_id")
+    launch_parser.set_defaults(handler=cmd_research_launch, parser=launch_parser)
     status_parser = research_commands.add_parser("status", help="List runs or show one")
     status_parser.add_argument("run_id", nargs="?")
     status_parser.set_defaults(handler=cmd_research_status, parser=status_parser)

@@ -55,6 +55,12 @@ const routes = [
     meta: { title: 'Research runs' },
   },
   {
+    path: '/runs/new',
+    name: 'run-new',
+    component: () => import('./views/LaunchRunView.vue'),
+    meta: { title: 'Start a research run' },
+  },
+  {
     path: '/runs/:runId',
     name: 'run',
     component: () => import('./views/RunView.vue'),

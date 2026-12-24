@@ -98,6 +98,8 @@ The research agent (Module A) decomposes a question into sub-questions, dispatch
 
 To follow a run in the browser, open **Research runs** in the web app (`npm run dev`, with the API running): it shows the plan and its revisions, each round, the sub-agents launched and their reports, the evidence ledger, the critic's checks, every search, the citation graph and the report. A run in progress refreshes every 5 seconds.
 
+To start, resume or stop runs and watch weeks from the browser, set `RETT_WEB_LAUNCH=1` in `.env` and restart the API. This is for local, single-user use: the API accepts these requests only from the same computer. Each start shows its worst-case cost and asks for confirmation. A run may not budget more than `RETT_WEB_MAX_COST_USD` (default $5), and nothing starts if today's spend could pass `RETT_WEB_DAILY_COST_USD` (default $10). One job runs at a time; its output is in `process.log` next to its files.
+
 ## Run the weekly watch
 
 The weekly watch (Module C) polls each source for the window since its last successful poll, with a 14-day overlap to catch late indexing. It runs these steps:

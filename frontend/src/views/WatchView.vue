@@ -6,6 +6,7 @@ import AsyncState from '../components/ui/AsyncState.vue'
 import Badge from '../components/ui/Badge.vue'
 import SourceHealth from '../components/watch/SourceHealth.vue'
 import WatchEvents from '../components/watch/WatchEvents.vue'
+import WatchLaunch from '../components/launch/WatchLaunch.vue'
 import { eventStatusLabels, formatCost, formatDate, humanize, publicationLabels, weekStatusLabels } from '../labels.js'
 
 const overview = ref(null)
@@ -60,8 +61,9 @@ watch(eventStatus, loadEvents)
     <h1 class="font-serif text-5xl tracking-tight">Weekly watch</h1>
     <p class="mt-4 max-w-2xl text-lg text-emerald-950/75 dark:text-emerald-100/80">
       What each weekly run retrieved and detected: new records by evidence class, registry changes, rule matches and the research runs they triggered.
-      Run a week with <code class="font-mono text-base">python -m rett watch run</code>.
+      Run a week here or with <code class="font-mono text-base">python -m rett watch run</code>.
     </p>
+    <div class="mt-5"><WatchLaunch @changed="load(); loadEvents()" /></div>
 
     <div class="mt-8">
     <AsyncState :loading="loading && !overview" :error="error" :empty="overview && !overview.weeks.length"

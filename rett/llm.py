@@ -9,12 +9,22 @@ import tomllib
 from dataclasses import dataclass
 from functools import cache
 
-from .database import ROOT
+from .database import ROOT, setting
 from .http import HttpGateway
 
 OPENROUTER = "https://openrouter.ai/api/v1"
 DEFAULT_EXTRACTION_MODEL = "openai/gpt-6-luna"
 DEFAULT_EMBEDDING_MODEL = "google/gemini-embedding-001"
+DEFAULT_ORCHESTRATOR_MODEL = "openai/gpt-6.2-sol"
+DEFAULT_SUBAGENT_MODEL = "openai/gpt-6-luna"
+
+
+def research_models() -> dict[str, str]:
+    """Research agent models: orchestrator and critic, then the other sub-agents."""
+    return {
+        "orchestrator": setting("RETT_MODEL_ORCHESTRATOR") or DEFAULT_ORCHESTRATOR_MODEL,
+        "subagent": setting("RETT_MODEL_SUBAGENT") or DEFAULT_SUBAGENT_MODEL,
+    }
 # OpenRouter forwards `dimensions` for gemini-embedding-001 (checked 2026-12-23), so vectors
 # fit a pgvector HNSW index on vector(1536).
 EMBEDDING_DIMENSIONS = 1536

@@ -5,9 +5,11 @@ import Badge from '../ui/Badge.vue'
 import IdentifierLink from '../ui/IdentifierLink.vue'
 import MeterBar from '../ui/MeterBar.vue'
 import NotReported from '../ui/NotReported.vue'
+import ScoreRun from '../launch/ScoreRun.vue'
 import { formatCost, formatDate, formatDuration } from '../../labels.js'
 
 const props = defineProps({ detail: { type: Object, required: true } })
+const emit = defineEmits(['changed'])
 const budget = computed(() => props.detail.budget)
 const limits = computed(() => budget.value.limits ?? props.detail.run.limits ?? {})
 const fractions = computed(() => budget.value.fractions ?? {})
@@ -82,6 +84,7 @@ const metricLabels = {
           <li v-for="(passed, check) in score.checks" :key="check"><Badge :tone="passed ? 'good' : 'bad'">{{ check }}: {{ passed ? 'pass' : 'fail' }}</Badge></li>
         </ul>
       </div>
+      <ScoreRun v-if="detail.summary.status === 'finished'" :run-id="detail.summary.run_id" @scored="emit('changed')" />
     </section>
 
     <section v-if="detail.ingest_candidates.length" class="rounded-xl border border-emerald-950/15 bg-white p-5 lg:col-span-2 dark:border-emerald-100/20 dark:bg-[#182720]" aria-labelledby="run-ingest">

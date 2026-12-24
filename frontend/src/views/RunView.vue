@@ -6,6 +6,7 @@ import { getJson } from '../api.js'
 import AsyncState from '../components/ui/AsyncState.vue'
 import Badge from '../components/ui/Badge.vue'
 import RunOverview from '../components/runs/RunOverview.vue'
+import RunControls from '../components/launch/RunControls.vue'
 import RunPlan from '../components/runs/RunPlan.vue'
 import RunRounds from '../components/runs/RunRounds.vue'
 import RunSubagents from '../components/runs/RunSubagents.vue'
@@ -95,6 +96,7 @@ onBeforeUnmount(() => clearTimeout(timer))
         </div>
         <h1 class="mt-3 font-serif text-4xl tracking-tight">{{ detail.summary.question || 'Question not recorded' }}</h1>
         <p v-if="error" role="alert" class="mt-3 text-sm text-red-900 dark:text-red-200">Refresh failed: {{ error }} The page shows the last loaded state.</p>
+        <RunControls :detail="detail" @changed="load({ quiet: true })" />
 
         <TabGroup :selected-index="selectedIndex" @change="selectTab">
           <TabList class="mt-8 flex gap-1 overflow-x-auto border-b border-emerald-950/15 dark:border-emerald-100/20">
@@ -107,7 +109,7 @@ onBeforeUnmount(() => clearTimeout(timer))
             </Tab>
           </TabList>
           <TabPanels class="mt-6">
-            <TabPanel><RunOverview :detail="detail" /></TabPanel>
+            <TabPanel><RunOverview :detail="detail" @changed="load({ quiet: true })" /></TabPanel>
             <TabPanel><RunPlan :detail="detail" @show-entry="showEntry" /></TabPanel>
             <TabPanel><RunRounds :detail="detail" /></TabPanel>
             <TabPanel><RunSubagents :detail="detail" @show-entry="showEntry" /></TabPanel>

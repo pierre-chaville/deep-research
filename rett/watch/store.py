@@ -494,3 +494,16 @@ def study_ids_for(url: str, identifiers: list[str]) -> dict[str, int]:
         ).fetchall()
     found = {(row["scheme"], row["identifier"]): row["study_id"] for row in rows}
     return {identifier: found[key] for identifier, key in keys.items() if key in found}
+
+
+def extraction_cost_since(url: str, since: datetime) -> float:
+    """Extraction spend of watch weeks whose extract step finished since `since`."""
+    with _connect(url) as conn:
+        row = conn.execute(
+            """
+            SELECT coalesce(sum((result->>'cost_usd')::double precision), 0) AS cost
+            FROM watch_step WHERE step = 'extract' AND status = 'done' AND finished_at >= %s
+            """,
+            (since,),
+        ).fetchone()
+    return row["cost"]

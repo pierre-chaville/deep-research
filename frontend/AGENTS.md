@@ -7,13 +7,14 @@ Vue 3 with Vite 7, plain JavaScript (no TypeScript), Tailwind CSS v4 through `@t
 | Path | Holds |
 | --- | --- |
 | `src/App.vue`, `src/router.js` | Shell (navigation, theme) and routes; views are lazy-loaded |
-| `src/api.js` | `getJson`: the one fetch helper (relative `/api` URLs, `detail` messages) |
+| `src/api.js` | `getJson` and `postJson`: the fetch helpers (relative `/api` URLs, `detail` messages; `postJson` sends the `X-Rett-Request` header writes require) |
 | `src/labels.js` | Display labels for the backend vocabularies, identifier links, date and cost formatting |
 | `src/views/` | One component per route: `SearchView`, `RunsView`, `RunView`, `KbView`, `KbCompareView`, `StudyView`, `WatchView`, `WatchWeekView`, `EvalView`, `EvalResultView` |
 | `src/components/ui/` | Shared pieces: `AsyncState`, `Badge`, `EvidenceBadges`, `IdentifierLink`, `ModelText`, `QuoteBlock`, `NotReported`, `MeterBar`, `MarkdownView` |
 | `src/components/runs/` | The research-run tabs (overview, plan, rounds, sub-agents, evidence, critic checks, searches, citations, report) |
 | `src/components/kb/` | Knowledge-base pieces: vocabulary filters (`useVocabularies`, `KbFilters`), the scope panel, search hits, trial version history |
 | `src/components/watch/` | Weekly-watch pieces: listed records, rule matches and escalations, source health |
+| `src/components/launch/` | Starting jobs: `useLaunch` (launch status), `ConfirmDialog`, `JobPanel` (running job, log, Stop), `RunControls` (Resume), `WatchLaunch`, `ScoreRun` |
 | `src/components/eval/` | `metrics.js`: wording of evaluation checks and metrics, and score-to-score trends |
 
 ## Commands
@@ -29,7 +30,7 @@ Because nothing tests behavior automatically, check UI changes by hand in the de
 
 - Use single-file components with `<script setup>` and the Composition API (`ref`, `computed`). Keep JavaScript unless the task is to migrate to TypeScript.
 - Put a new page in `src/views/` with a route in `router.js`, and reuse `components/ui/` before writing a new widget. Add a store only when several views actually need shared state.
-- Call the API through `getJson` from `src/api.js`.
+- Call the API through `getJson` and `postJson` from `src/api.js`. Anything that spends money or stops a job goes through `ConfirmDialog` first, stating the worst-case cost.
 - Call the API with relative `/api/...` URLs via `fetch`, never hard-coded hosts. Handle errors like `search()`: check `response.ok`, show `detail` when it is a string, and fall back to a generic message.
 - Every async action has visible loading, error and empty states, and guards against double submission (`if (loading.value) return`).
 - Field names follow the backend's snake_case JSON (`unavailable_sources`, `trial_id`). Do not rename them on the client.
