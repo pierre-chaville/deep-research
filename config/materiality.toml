@@ -1,0 +1,70 @@
+# Materiality rules for the weekly watch (Module C).
+#
+# Each rule matches facts the watch derived deterministically:
+#   kind = "trial_change"   a typed registry change (change_types, phases)
+#   kind = "new_trial"      a trial seen for the first time (phases, require_new_intervention)
+#   kind = "extraction"     a new accepted Module B extraction (modalities, require_result)
+#   kind = "contradiction"  a new finding whose reported significance differs from a stored
+#                           finding with the same intervention, endpoint domain and basis
+# A match becomes a materiality_event. Within the weekly escalation budget (config/watch.toml)
+# it starts a bounded Module A run seeded with `question` and `sub_questions`.
+# Template fields: {trial_id} {title} {phases} {interventions} {change} {identifier}
+# {endpoint} {modalities}. A missing value reads "not stated".
+# Phase values are ClinicalTrials.gov's: EARLY_PHASE1, PHASE1, PHASE2, PHASE3, PHASE4, NA.
+
+[[rule]]
+id = "results_posted"
+description = "A tracked trial posted results on ClinicalTrials.gov."
+kind = "trial_change"
+change_types = ["results_posted"]
+question = "Registry record {trial_id} ({title}) posted results this week. What do the posted results and any publications of this trial report, and how do they compare with earlier evidence for {interventions} in Rett syndrome?"
+sub_questions = [
+    "What do the results posted for {trial_id} report for its primary and secondary outcomes?",
+    "Which publications report results of {trial_id} or of {interventions} in Rett syndrome, and do they agree?",
+]
+
+[[rule]]
+id = "phase2_3_status_change"
+description = "A phase 2 or 3 trial changed overall status."
+kind = "trial_change"
+change_types = ["status_change"]
+phases = ["PHASE2", "PHASE3"]
+question = "Registry record {trial_id} ({title}, {phases}) changed status this week ({change}). What is known about the reason and about the evidence for {interventions} in Rett syndrome?"
+sub_questions = [
+    "What does the registry record of {trial_id} state about the status change and any stated reason?",
+    "What published evidence exists for {interventions} in Rett syndrome?",
+]
+
+[[rule]]
+id = "first_in_human"
+description = "A new phase 1 trial of an intervention not yet in the knowledge base."
+kind = "new_trial"
+phases = ["EARLY_PHASE1", "PHASE1"]
+require_new_intervention = true
+question = "A new early-phase trial {trial_id} ({title}) tests {new_interventions}. What preclinical and clinical evidence supports this intervention for Rett syndrome?"
+sub_questions = [
+    "What preclinical evidence (animal or cell models) exists for {new_interventions} in Rett syndrome or MECP2 models?",
+    "Is there earlier human evidence for {new_interventions} in Rett syndrome or related conditions?",
+]
+
+[[rule]]
+id = "mecp2_targeted_outcome"
+description = "A new extraction reports an outcome for a gene therapy, MECP2 reactivation, RNA editing or ASO approach."
+kind = "extraction"
+modalities = ["gene_therapy", "mecp2_reactivation", "rna_editing", "aso"]
+require_result = true
+question = "{identifier} ({title}) reports an outcome for a {modalities} approach. What does it show, in which models or patients, and how does it fit earlier evidence for MECP2-targeted therapies?"
+sub_questions = [
+    "What outcomes does {identifier} report, in which model or population, and with what uncertainty?",
+    "What earlier evidence exists for the same {modalities} approach, and does it agree?",
+]
+
+[[rule]]
+id = "contradiction_candidate"
+description = "A new finding's reported significance differs from a stored finding with the same intervention, endpoint domain and evidence basis."
+kind = "contradiction"
+question = "Two records disagree on {intervention} and {endpoint_domain} ({evidence_basis} evidence): {identifier} and {other_identifiers}. Is this a real conflict, and what explains it (population, dose, endpoint definition, design)?"
+sub_questions = [
+    "What exactly do {identifier} and {other_identifiers} report for {intervention} on {endpoint_domain} outcomes?",
+    "Which differences in population, dose, design or endpoint definition could explain the disagreement?",
+]

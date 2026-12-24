@@ -11,13 +11,12 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-import httpx
 from langchain_core.tools import StructuredTool, ToolException
 
 from ..extraction import evidence_identifier, publication_status
 from ..models import SourceRecord, WorkRef
 from ..passages import abstract_passages, full_text_passages, trial_passages
-from ..pipeline import SOURCE_ERRORS
+from ..pipeline import SOURCE_ERRORS, describe_error
 from ..sources import Sources
 from ..sources.trials import parse_study
 from ..verify import QuoteNotFound, verify_quote
@@ -52,20 +51,6 @@ from .report import (
     render_searches,
 )
 from .workspace import Workspace, now, passage_id
-
-
-def describe_error(error: Exception) -> str:
-    """Name a source failure so the agent can react (e.g. shorten a rejected query).
-
-    For HTTP status errors this includes the status and a short excerpt of the server's
-    message, which is untrusted text, kept short and labelled as the server's.
-    """
-    if isinstance(error, httpx.HTTPStatusError):
-        message = " ".join(error.response.text.split())[:120]
-        detail = f'; server said: "{message}"' if message else ""
-        return f"{type(error).__name__} {error.response.status_code}{detail}"
-    return type(error).__name__
-
 
 RELEVANT = re.compile(r"\brett\b|\bmecp2\b", re.IGNORECASE)
 EXPAND_LIMIT = 50  # edges fetched per node and direction

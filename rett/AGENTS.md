@@ -22,6 +22,9 @@ Python 3.13, FastAPI, Pydantic v2, httpx, and psycopg 3 against PostgreSQL with 
 | `cli.py`, `__main__.py` | `python -m rett migrate / ingest / extract / embed / kb query / kb compare / research / eval` | Contain business logic |
 | `agents/` | Module A research agent; see [agents/AGENTS.md](agents/AGENTS.md) | Reimplement HTTP, parsing or SQL |
 | `evaluation.py` | Deterministic scoring of research runs against `eval/scenarios/*.toml` | Use an LLM to decide pass or fail |
+| `watch/runner.py` | Module C: the weekly watch steps, their resume logic and budgets | Contain SQL, parsing or model calls (extraction and escalation are injected callables) |
+| `watch/trial_diff.py`, `watch/rules.py`, `watch/digest.py` | Trial normalization and typed diff; materiality rules and the finding comparison; digest rendering | Do I/O |
+| `watch/store.py` | SQL for watch steps, watermarks, `trial_version`, `trial_change`, `materiality_event` | Call external APIs |
 
 Keep this split when adding features. A new external source is a new module in `sources/`, exposed through a `Sources` method. Keep HTTP handling out of the connectors. If an application or service layer becomes necessary, for example for the research orchestrator or the watch job, add it as a separate module rather than growing `api.py`.
 
@@ -61,6 +64,7 @@ Keep this split when adding features. A new external source is a new module in `
 - `kb.py` reports scope with its results: counts cover ingested and extracted records only. Keep the "empty is not absence" wording in any new output.
 - `evidence_passage` rows are unique on `(snapshot_id, locator, text_sha256)` and carry `url`, `section` and `quantitative`; write them with `_save_passage`.
 - Bump `extraction.SCHEMA_VERSION` when `StudyExtraction` or the draft schema changes, and `PROMPT_VERSION` when the prompt changes. `snapshots_to_extract` then lists the stale studies.
+- Module C tables (migration 008): `watch_run`, `watch_step` (one row per week and step, with its JSON result), `watch_watermark`, `trial_version` (normalized tracked fields, unique on trial and content hash, `last_observed_at` updated on every observation), `trial_change` (typed change with field locator and both version IDs, keyed to `detected_week`) and `materiality_event`. `save_studies` returns a `SavedRecord` per input (study and snapshot IDs, and whether either is new); `save_org_updates` returns `new`, `changed` or `unchanged` per page.
 - `raw_response` indexes the archived bodies (`save_raw_responses`); the bodies stay on disk. `citation_edge` stores edges keyed by `WorkRef.key()`, so cited works need not be saved studies; resolve them by joining `study_identifier`. The legacy `citation` table is unused by new code.
 - The API saves every discovered record, including duplicates across sources. Deduplication is for display only (see `test_api_persists_each_source_record_before_display_deduplication`).
 - **Migrations** are numbered SQL files in `migrations/`: `NNN_<snake_case_name>.sql`, three digits, the next unused number, applied in numeric order.
@@ -75,6 +79,16 @@ Keep this split when adding features. A new external source is a new module in `
 - Database tests run only when `RETT_TEST_DATABASE_URL` is set. They create and drop a throw-away schema (`tests/test_database.py`). Never point them at a database holding real data.
 - For each new connector, cover the parsing contract with a fixture, a failure that lands in `unavailable_sources`, and missing fields that stay `None`.
 - Benchmark questions from the project brief (adult communication, mouse-to-trial gaps, and others) make good scenario names. Keep their fixtures synthetic.
+
+## Weekly watch (Module C)
+
+- `python -m rett watch run [--week] [--dry-run] [--no-escalation] [--no-extract]` runs `watch.runner.run_week`: windows, poll, trials, extract, compare, materiality, escalate, digest, watermarks. Each step returns JSON stored in `watch_step`. A rerun of the week skips finished steps and reads their stored results, so a step must not rely on in-memory state from an earlier one. Keep steps idempotent.
+- Watermarks advance only for sources whose poll succeeded, and never backwards. Windows are fixed in the `windows` step, so a resumed week uses the same windows.
+- The first week a trial is seen has nothing to compare: `trials.baseline` is true when no trial was observed before the week, and the `first_in_human` rule is not applied then.
+- Materiality rules are declarative (`config/materiality.toml`) over deterministic facts. Template values that are missing render as "not stated". Significance classes come only from the reported significance text (`rules.significance_class`); a `challenges` relation is a contradiction candidate, never a confirmed conflict.
+- Model calls happen only through `Watch.extractor` (Module B) and `Watch.escalator` (Module A with a seeded plan, `orchestrator.start(..., seed_sub_questions=...)`). Both are `None` when disabled, and the digest lists what was skipped and why.
+- The digest keeps journal records, preprints, registry records and organization updates in separate sections, labels escalation reports as model-written, and always ends with a Coverage table.
+- Tests: `tests/test_watch.py` (diff, rules, connectors, digest; the two-week replay over `httpx.MockTransport`, resume after a failed step, dry run and escalation budget against the throw-away schema).
 
 ## Extraction and planned agent code
 

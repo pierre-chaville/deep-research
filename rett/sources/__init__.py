@@ -30,6 +30,12 @@ class Sources:
     def europe_pmc(self, query, limit=12):
         return europepmc.search(self.gateway, query, limit)
 
+    def pubmed_window(self, query: str, start: date, end: date):
+        return pubmed.recent(self.gateway, query, start, end, self.ncbi_api_key)
+
+    def europe_pmc_window(self, query: str, start: date, end: date):
+        return europepmc.recent(self.gateway, query, start, end)
+
     def citations(self, pmid, direction, limit=100):
         return europepmc.citations(self.gateway, pmid, direction, limit)
 

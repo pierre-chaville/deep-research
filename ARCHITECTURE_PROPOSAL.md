@@ -325,7 +325,7 @@ Each increment ends with passing tests and `ruff check`. Refactors that only mov
    - Workspace, plan tools, ledger, graph tools, the four sub-agents, `end_wave`, saturation, `BudgetGuard`, `report_check`.
    - `rett/agents/AGENTS.md`.
    - The adult-communication eval in replay, then one live run.
-4. **Module C:**
+4. **Module C** (built in increment 4; differences from §7: the CTIS records are re-polled and deduplicated but not diffed, contradiction candidates compare intervention, endpoint domain and evidence basis but not mechanisms, and `--dry-run` still saves retrieved records; see `rett/AGENTS.md`, "Weekly watch"):
    - Watermarks, trial diff, materiality rules, digest and escalation hook.
    - Task Scheduler instructions in the README.
    - Two-week replay test: the baseline week, then a week with a synthetic trial status change that fires escalation.

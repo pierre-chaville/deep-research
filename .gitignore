@@ -7,3 +7,5 @@ frontend/node_modules/
 data/
 runs/
 eval/results/
+weekly_reports/
+watch_runs/

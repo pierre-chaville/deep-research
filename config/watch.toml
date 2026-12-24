@@ -1,0 +1,45 @@
+# Weekly watch (Module C) settings. Rules live in config/materiality.toml.
+
+# Literature query for PubMed; bioRxiv and medRxiv are filtered locally on
+# "Rett" / "MECP2" (rett.sources.biorxiv.RELEVANT).
+query = '"Rett syndrome" OR MECP2'
+# Europe PMC searches full text by default, which matches papers that only mention Rett
+# syndrome in passing; restrict it to titles and abstracts.
+europe_pmc_query = '(TITLE_ABS:"Rett syndrome" OR TITLE_ABS:MECP2)'
+# Condition for ClinicalTrials.gov and CTIS.
+condition = "Rett syndrome"
+# Each source polls [watermark - overlap, now] to catch late indexing.
+overlap_days = 14
+# Window length for a source that has never been polled.
+first_window_days = 7
+# Sources polled each week. "clinicaltrials" is the trial refresh and diff step.
+sources = [
+    "pubmed",
+    "europe-pmc",
+    "biorxiv",
+    "medrxiv",
+    "ctis",
+    "rsrt",
+    "irsf",
+    "clinicaltrials",
+]
+# Tracked trials outside the condition search are refreshed one by one, up to this cap.
+max_tracked_details = 200
+
+[extraction]
+# Module B extraction of new publications and preprints. Overflow is listed in the digest.
+max_records = 40
+max_cost_usd = 0.50
+
+[escalation]
+# Bounded Module A runs for materiality events. Events beyond the budget are listed.
+max_runs = 2
+max_cost_usd = 1.20
+
+[escalation.preset]
+# Per-run limits unless a rule sets its own budget (ARCHITECTURE_PROPOSAL.md section 8.6).
+max_minutes = 10
+max_cost_usd = 0.5
+max_api_calls = 150
+max_depth = 1
+max_spawns = 4

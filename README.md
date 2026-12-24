@@ -95,6 +95,46 @@ The research agent (Module A) decomposes a question into sub-questions, dispatch
 - Budgets are hard ceilings (cost, wall clock, API calls, citation depth, sub-agent dispatches). The run stops at 110 % of the cost or time budget at the latest.
 - `eval score` checks a run against a scenario's properties (citation traceability, quote re-verification, fabrication rate 0, coverage, cost) without an LLM judge.
 
+## Run the weekly watch
+
+The weekly watch (Module C) polls each source for the window since its last successful poll, with a 14-day overlap to catch late indexing. It runs these steps:
+
+- Saves new records and refreshes every tracked ClinicalTrials.gov trial.
+- Records typed registry changes, such as status, dates, results posted, outcomes and eligibility.
+- Extracts new publications and preprints within a weekly budget.
+- Applies the materiality rules in `config/materiality.toml`.
+- Escalates matches to short research runs within a weekly budget.
+- Writes `weekly_reports/YYYY-WW.md`.
+
+It needs `DATABASE_URL`. Run `python -m rett migrate` first.
+
+```powershell
+.venv/Scripts/python -m rett watch run --dry-run       # no model calls, watermarks unchanged
+.venv/Scripts/python -m rett watch run                 # current ISO week
+.venv/Scripts/python -m rett watch run --week 2026-W52 --no-escalation
+.venv/Scripts/python -m rett watch status
+```
+
+- **Settings:** query, sources, overlap and the weekly budgets are in `config/watch.toml`. An escalation run defaults to 10 minutes, $0.50, citation depth 1 and 4 sub-agent dispatches, with no analogist.
+- **Resume:** each step is recorded per ISO week. Rerunning the same week resumes at the first unfinished step, and a finished week is not run again.
+- **Failed sources:** a source that fails keeps its watermark, so next week's window covers the gap. The digest's Coverage section lists every source with its window, result count and any failure. An empty week still reports what was searched.
+- **Labels:** registry changes and contradiction candidates are computed from structured fields. Escalation sections are model-written reports, labelled as such, with their own provenance checks.
+- **Without an API key:** if `OPENROUTER_API_KEY` is not set, nothing is extracted or escalated. The digest lists what was skipped.
+- **Dry run:** `--dry-run` still saves retrieved records and trial versions to the database. These writes are idempotent.
+
+### Schedule it
+
+Windows Task Scheduler: this example runs every Monday at 07:00 from the repository folder. Adjust the path to your checkout.
+
+```powershell
+$repo = "C:\Users\you\apps\deep-research"
+$action = New-ScheduledTaskAction -Execute "$repo\.venv\Scripts\python.exe" -Argument "-m rett watch run" -WorkingDirectory $repo
+$trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday -At 7am
+Register-ScheduledTask -TaskName "Rett weekly watch" -Action $action -Trigger $trigger -Description "python -m rett watch run"
+```
+
+The task runs as your user and reads `.env` from the repository. Check results with `python -m rett watch status`. A run that fails part-way can be rerun for the same week with `--week`. With cron, the equivalent line is `0 7 * * 1 cd /path/to/deep-research && .venv/bin/python -m rett watch run`.
+
 ## Verify
 
 ```powershell

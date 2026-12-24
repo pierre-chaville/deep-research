@@ -100,6 +100,21 @@ def retry_run(db_url: str, run_id: int, llm: OpenRouter, model: str) -> RunSumma
 
 # Same per-source failures the API reports as unavailable sources.
 SOURCE_ERRORS = (httpx.HTTPError, ElementTree.ParseError, ValidationError, KeyError, ValueError)
+
+
+def describe_error(error: Exception) -> str:
+    """Name a source failure so the agent can react (e.g. shorten a rejected query).
+
+    For HTTP status errors this includes the status and a short excerpt of the server's
+    message, which is untrusted text, kept short and labelled as the server's.
+    """
+    if isinstance(error, httpx.HTTPStatusError):
+        message = " ".join(error.response.text.split())[:120]
+        detail = f'; server said: "{message}"' if message else ""
+        return f"{type(error).__name__} {error.response.status_code}{detail}"
+    return type(error).__name__
+
+
 INGEST_SOURCES = {
     "pubmed": "PubMed",
     "europe-pmc": "Europe PMC",

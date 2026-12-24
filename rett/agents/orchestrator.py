@@ -29,7 +29,15 @@ from .. import extraction
 from ..sources import Sources
 from . import prompts
 from .budget import BudgetExhausted, BudgetGuard, BudgetLimits, BudgetMiddleware
-from .records import AnalogyReport, CritiqueReport, ExplorationReport, Plan, ReadingReport
+from .records import (
+    AnalogyReport,
+    CritiqueReport,
+    ExplorationReport,
+    Plan,
+    PlanRevision,
+    ReadingReport,
+    SubQuestion,
+)
 from .report import fallback_report
 from .tools import RunContext, build_tools, finalize, write_contradictions
 from .workspace import RUNS, Workspace, new_run_id, now
@@ -248,8 +256,16 @@ def build_agent(ctx: RunContext, orchestrator: RoleModel, subagent: RoleModel, a
 
 
 def start(
-    question: str, limits: BudgetLimits, model_ids: dict, analogist: bool, runs=RUNS
+    question: str,
+    limits: BudgetLimits,
+    model_ids: dict,
+    analogist: bool,
+    runs=RUNS,
+    seed_sub_questions: list[str] | None = None,
+    seeded_by: str | None = None,
 ) -> Workspace:
+    """Create the run workspace. `seed_sub_questions` pre-seeds the plan (escalation runs
+    from the weekly watch); the seed is recorded as plan revision 1, naming `seeded_by`."""
     run_id = new_run_id()
     ws = Workspace(runs / run_id)
     ws.write_json(
@@ -263,9 +279,28 @@ def start(
             "prompt_version": prompts.PROMPT_VERSION,
             "extraction_schema_version": extraction.SCHEMA_VERSION,
             "started_at": now().isoformat(),
+            "seeded_by": seeded_by,
         },
     )
-    ws.save_plan(Plan(question=question))
+    plan = Plan(question=question)
+    if seed_sub_questions:
+        plan = Plan(
+            question=question,
+            version=1,
+            sub_questions=[
+                SubQuestion(id=f"Q{number}", question=text, priority=1)
+                for number, text in enumerate(seed_sub_questions, 1)
+            ],
+            revisions=[
+                PlanRevision(
+                    version=1,
+                    at=now(),
+                    reason=f"Seeded by {seeded_by or 'the caller'}",
+                    changes=[f"added Q{n}" for n in range(1, len(seed_sub_questions) + 1)],
+                )
+            ],
+        )
+    ws.save_plan(plan)
     ws.save_state(ws.state())
     return ws
 

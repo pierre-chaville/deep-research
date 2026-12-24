@@ -20,9 +20,10 @@ from rett.agents import orchestrator
 from rett.agents.budget import BudgetExhausted, BudgetGuard, BudgetLimits
 from rett.agents.records import Plan, SubQuestion
 from rett.agents.report import check_report, fallback_report
-from rett.agents.tools import RunContext, build_tools, describe_error
+from rett.agents.tools import RunContext, build_tools
 from rett.agents.workspace import Workspace
 from rett.models import CitationEdge, CitationResult, SourceRecord, WorkRef
+from rett.pipeline import describe_error
 
 ADULT = SourceRecord(
     title="Synthetic eye-gaze communication study in adult women with Rett syndrome",
@@ -251,6 +252,26 @@ class WorkspaceTests(unittest.TestCase):
         for thread in threads:
             thread.join()
         self.assertEqual(errors, [])
+
+
+class SeededPlanTests(unittest.TestCase):
+    def test_escalation_runs_start_with_a_recorded_seed_plan(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        ws = orchestrator.start(
+            "What changed for trial NCT00000001?",  # synthetic trial ID
+            BudgetLimits(max_cost_usd=0.5, max_depth=1, max_spawns=4),
+            {"orchestrator": "synthetic/sol", "subagent": "synthetic/luna"},
+            analogist=False,
+            runs=Path(tmp.name),
+            seed_sub_questions=["What does the record state?", "Which papers report it?"],
+            seeded_by="weekly watch 2026-W51",
+        )
+        plan = ws.plan()
+        self.assertEqual([item.id for item in plan.sub_questions], ["Q1", "Q2"])
+        self.assertEqual(plan.revisions[0].reason, "Seeded by weekly watch 2026-W51")
+        self.assertEqual(ws.read_json("run.json")["seeded_by"], "weekly watch 2026-W51")
+        self.assertIn("What does the record state?", ws.path("plan.md").read_text(encoding="utf-8"))
 
 
 class BudgetAndReportTests(unittest.TestCase):

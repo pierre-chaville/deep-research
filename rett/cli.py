@@ -3,20 +3,31 @@
 import argparse
 import json
 import sys
+import tomllib
 from dataclasses import asdict
+from datetime import UTC, datetime
 from typing import get_args
 
 import httpx
 import psycopg
+from pydantic import ValidationError
 
 from . import extract, kb, models
 from .archive import configured_archive
-from .database import database_url, migrate, save_raw_responses, save_studies, setting
+from .database import (
+    database_url,
+    load_snapshot,
+    migrate,
+    save_raw_responses,
+    save_studies,
+    setting,
+)
 from .embeddings import embed_pending
 from .http import HttpGateway
 from .llm import DEFAULT_EMBEDDING_MODEL, LLMError, OpenRouter
-from .pipeline import INGEST_SOURCES, ingest
+from .pipeline import INGEST_SOURCES, extract_snapshot, gather_passages, ingest
 from .sources import Sources
+from .telemetry import Tracer
 
 MAX_INGEST = 200
 
@@ -349,6 +360,153 @@ def cmd_eval_run(args, parser) -> None:
     print(f"Saved {evaluation.save_score(ws, score)}")
 
 
+def watch_escalator(parser, week: str):
+    """Escalation runs: the research agent with the watch's preset, no analogist, and the
+    rule's sub-questions as a seeded plan (ARCHITECTURE_PROPOSAL.md section 8.6)."""
+    from .agents import orchestrator
+    from .agents.budget import BudgetLimits
+    from .watch.runner import EscalationResult
+
+    def escalate(question, sub_questions, limits):
+        ws = orchestrator.start(
+            question,
+            BudgetLimits(**limits.model_dump()),
+            research_models(),
+            analogist=False,
+            seed_sub_questions=sub_questions,
+            seeded_by=f"weekly watch {week}",
+        )
+        run_research(ws, parser, resume=False)
+        state, budget = ws.state(), ws.read_json("budget.json")
+        return EscalationResult(
+            ws.root.name,
+            state["stop_reason"],
+            budget["cost_usd"],
+            ws.path("report.md"),
+            bool(state["report_accepted"]),
+        )
+
+    return escalate
+
+
+def cmd_watch_run(args, parser) -> None:
+    from .watch import runner
+    from .watch.rules import load_rules
+
+    url = require_database(parser)
+    archive = archive_or_error(parser)
+    try:
+        config, rules = runner.load_config(), load_rules()
+    except (OSError, ValueError, KeyError, tomllib.TOMLDecodeError, ValidationError) as error:
+        parser.error(f"Invalid watch configuration: {error}")
+    now = datetime.now(UTC)
+    week = args.week or runner.iso_week(now)
+    try:
+        runner.week_bounds(week)
+    except ValueError as error:
+        parser.error(str(error))
+    key = setting("OPENROUTER_API_KEY")
+    disabled = {}
+    for step, flag in (("extract", args.no_extract), ("escalate", args.no_escalation)):
+        if args.dry_run:
+            disabled[step] = "dry run"
+        elif flag:
+            disabled[step] = f"--no-{'extract' if step == 'extract' else 'escalation'}"
+        elif not key:
+            disabled[step] = "OPENROUTER_API_KEY is not set"
+    tracer = Tracer(runner.WATCH_RUNS / week / "trace.jsonl", run_id=f"watch-{week}")
+    with httpx.Client(timeout=30) as client, httpx.Client(timeout=120) as llm_client:
+        sources = Sources(
+            client,
+            archive,
+            tracer,
+            ncbi_api_key=setting("NCBI_API_KEY"),
+            openalex_api_key=setting("OPENALEX_API_KEY"),
+        )
+        llm = OpenRouter(HttpGateway(llm_client, archive, tracer), key) if key else None
+        extractor = None
+        if "extract" not in disabled:
+            model = extract.extraction_model()
+
+            def extractor(snapshot_id: int):
+                passages = gather_passages(sources, load_snapshot(url, snapshot_id))
+                return extract_snapshot(url, snapshot_id, llm, model, passages)
+
+        watch = runner.Watch(
+            url=url,
+            sources=sources,
+            week=week,
+            now=now,
+            config=config,
+            rules=rules,
+            extractor=extractor,
+            escalator=None if "escalate" in disabled else watch_escalator(parser, week),
+            dry_run=args.dry_run,
+            disabled=disabled,
+        )
+        try:
+            results = runner.run_week(watch)
+        except psycopg.Error:
+            raise SystemExit(
+                "The watch could not read or write the database. Run `python -m rett migrate`; "
+                "rerun the same week to resume."
+            ) from None
+        except ValueError as error:
+            raise SystemExit(f"{error} Rerun the same week to resume.") from None
+        finally:
+            try:
+                archived = sources.gateway.archived + (llm.gateway.archived if llm else [])
+                save_raw_responses(url, archived)
+            except psycopg.Error:
+                print("Warning: could not index the archived responses in raw_response.")
+    polls = results["poll"]["polls"] | {"clinicaltrials": results["trials"]}
+    print(
+        json.dumps(
+            {
+                "week": week,
+                "digest": results["digest"]["path"],
+                "failed_sources": sorted(
+                    name for name, poll in polls.items() if poll.get("status") == "failed"
+                ),
+                # Includes every record of a registry's first poll; the digest separates those.
+                "records_stored_first_time": sum(
+                    len(poll.get("new", [])) for poll in polls.values()
+                ),
+                "extraction": {
+                    name: len(results["extract"][name])
+                    for name in ("accepted", "quarantined", "failed", "overflow")
+                }
+                | {"cost_usd": results["extract"]["cost_usd"]},
+                "events": [
+                    {key: event.get(key) for key in ("rule_id", "subject", "status", "run_id")}
+                    for event in results["escalate"]["events"]
+                ],
+                "escalation_cost_usd": results["escalate"]["cost_usd"],
+                "dry_run": args.dry_run,
+            },
+            indent=2,
+        )
+    )
+
+
+def cmd_watch_status(args, parser) -> None:
+    from .watch import store
+
+    url = require_database(parser)
+    try:
+        runs, marks = store.runs(url), store.watermarks(url)
+    except psycopg.Error:
+        raise SystemExit("Could not read the watch tables. Run `python -m rett migrate`.") from None
+    if not runs:
+        print("No watch run yet.")
+    for run in runs:
+        failed = ", ".join(run["steps_failed"] or []) or "none"
+        state = "finished" if run["finished_at"] else f"{run['steps_done']}/9 steps"
+        print(f"{run['week']}\t{state}\tfailed steps: {failed}\t{run['digest_path'] or ''}")
+    for source, moment in sorted(marks.items()):
+        print(f"watermark\t{source}\t{moment:%Y-%m-%d %H:%M UTC}")
+
+
 def add_budget_arguments(parser: argparse.ArgumentParser) -> None:
     group = parser.add_argument_group("budgets (hard ceilings)")
     group.add_argument("--max-cost", type=float, default=5.0, help="USD (default 5)")
@@ -429,6 +587,25 @@ def build_parser() -> argparse.ArgumentParser:
     eval_run_parser = eval_commands.add_parser("run", help="Run a scenario live, then score it")
     eval_run_parser.add_argument("--scenario", required=True)
     eval_run_parser.set_defaults(handler=cmd_eval_run, parser=eval_run_parser)
+
+    watch_parser = commands.add_parser("watch", help="Weekly watch (Module C)")
+    watch_commands = watch_parser.add_subparsers(dest="watch_command", required=True)
+    watch_run_parser = watch_commands.add_parser("run", help="Run or resume one ISO week")
+    watch_run_parser.add_argument("--week", help="ISO week such as 2026-W52 (default: current)")
+    watch_run_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="No model calls, no step records, no watermark changes; records are still saved",
+    )
+    watch_run_parser.add_argument(
+        "--no-escalation", action="store_true", help="List materiality events, do not escalate"
+    )
+    watch_run_parser.add_argument(
+        "--no-extract", action="store_true", help="List new records, do not extract them"
+    )
+    watch_run_parser.set_defaults(handler=cmd_watch_run, parser=watch_run_parser)
+    watch_status_parser = watch_commands.add_parser("status", help="Recent weeks and watermarks")
+    watch_status_parser.set_defaults(handler=cmd_watch_status, parser=watch_status_parser)
     return parser
 
 

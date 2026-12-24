@@ -1,3 +1,4 @@
+from datetime import date
 from xml.etree import ElementTree
 
 from ..http import HttpGateway
@@ -33,6 +34,55 @@ def search(
             },
         ).content
     )
+
+
+EFETCH_BATCH = 200
+
+
+def recent(
+    gateway: HttpGateway,
+    query: str,
+    start: date,
+    end: date,
+    api_key: str | None = None,
+    max_results: int = 1000,
+) -> list[SourceRecord]:
+    """Records first entered in PubMed (Entrez date) between `start` and `end`, inclusive.
+
+    Raises instead of truncating when the window holds more than `max_results` records.
+    """
+    if start > end:
+        raise ValueError("The window start must not be after its end")
+    auth = {"api_key": api_key} if api_key else {}
+    result = gateway.get(
+        f"{PUBMED}/esearch.fcgi",
+        {
+            "db": "pubmed",
+            "term": query,
+            "retmode": "json",
+            "retmax": max_results,
+            "datetype": "edat",
+            "mindate": start.strftime("%Y/%m/%d"),
+            "maxdate": end.strftime("%Y/%m/%d"),
+            **auth,
+        },
+    ).json()["esearchresult"]
+    if int(result["count"]) > max_results:
+        raise ValueError(
+            f"PubMed has {result['count']} records for {start}..{end}; narrow the window."
+        )
+    ids, studies = result["idlist"], []
+    for offset in range(0, len(ids), EFETCH_BATCH):
+        batch = ids[offset : offset + EFETCH_BATCH]
+        studies.extend(
+            parse_efetch(
+                gateway.get(
+                    f"{PUBMED}/efetch.fcgi",
+                    {"db": "pubmed", "id": ",".join(batch), "retmode": "xml", **auth},
+                ).content
+            )
+        )
+    return studies
 
 
 def parse_efetch(xml: bytes) -> list[SourceRecord]:

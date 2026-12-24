@@ -3,7 +3,7 @@ import json
 import os
 import re
 from collections.abc import Iterable
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -400,14 +400,21 @@ def _save_typed_extraction(
         )
 
 
-def save_studies(url: str, studies: list[SourceRecord]) -> None:
+@dataclass(frozen=True)
+class SavedRecord:
+    study_id: int
+    snapshot_id: int
+    new_study: bool  # no stored record shared any of its identifiers
+    new_snapshot: bool  # this content was not stored before for this source record
+
+
+def save_studies(url: str, studies: list[SourceRecord]) -> list[SavedRecord]:
     with psycopg.connect(url, connect_timeout=5) as conn:
         conn.execute("SELECT pg_advisory_xact_lock(%s)", (WRITE_LOCK,))
-        for study in studies:
-            _save_study(conn, study)
+        return [_save_study(conn, study) for study in studies]
 
 
-def _save_study(conn: psycopg.Connection, study: SourceRecord) -> None:
+def _save_study(conn: psycopg.Connection, study: SourceRecord) -> SavedRecord:
     identifiers = sorted(study_identifiers(study))
     schemes, values = zip(*identifiers)
     matching_ids = [
@@ -458,6 +465,12 @@ def _save_study(conn: psycopg.Connection, study: SourceRecord) -> None:
     if snapshot:
         for passage in abstract_passages(study):
             _save_passage(conn, snapshot[0], passage)
+        return SavedRecord(study_id, snapshot[0], not matching_ids, True)
+    existing = conn.execute(
+        "SELECT id FROM source_snapshot WHERE source = %s AND external_id = %s AND content_hash = %s",
+        (study.source, external_id(study), digest),
+    ).fetchone()
+    return SavedRecord(study_id, existing[0], not matching_ids, False)
 
 
 def save_raw_responses(url: str, entries: Iterable["ArchiveEntry"]) -> None:
@@ -517,8 +530,11 @@ def save_citation_edges(url: str, edges: Iterable[CitationEdge]) -> None:
         )
 
 
-def save_org_updates(url: str, updates: Iterable[OrgUpdate]) -> None:
-    """Store organization pages; a page whose content is unchanged is not stored again."""
+def save_org_updates(url: str, updates: Iterable[OrgUpdate]) -> list[str]:
+    """Store organization pages; a page whose content is unchanged is not stored again.
+
+    Returns one status per page, in order: "new", "changed" or "unchanged".
+    """
     rows = []
     for update in updates:
         payload = update.model_dump(mode="json")
@@ -538,17 +554,26 @@ def save_org_updates(url: str, updates: Iterable[OrgUpdate]) -> None:
             )
         )
     if not rows:
-        return
-    with psycopg.connect(url, connect_timeout=5) as conn, conn.cursor() as cursor:
-        cursor.executemany(
-            """
-            INSERT INTO org_update (source, external_id, kind, url, title, published_at,
-                                    modified_at, categories, text, content_hash)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-            ON CONFLICT (source, external_id, content_hash) DO NOTHING
-            """,
-            rows,
-        )
+        return []
+    statuses = []
+    with psycopg.connect(url, connect_timeout=5) as conn:
+        for row in rows:
+            seen = conn.execute(
+                "SELECT 1 FROM org_update WHERE source = %s AND external_id = %s LIMIT 1",
+                row[:2],
+            ).fetchone()
+            stored = conn.execute(
+                """
+                INSERT INTO org_update (source, external_id, kind, url, title, published_at,
+                                        modified_at, categories, text, content_hash)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (source, external_id, content_hash) DO NOTHING
+                RETURNING id
+                """,
+                row,
+            ).fetchone()
+            statuses.append("unchanged" if not stored else "changed" if seen else "new")
+    return statuses
 
 
 def vector_literal(vector: list[float]) -> str:

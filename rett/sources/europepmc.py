@@ -1,3 +1,5 @@
+from datetime import date
+
 from ..http import HttpGateway
 from ..models import CitationEdge, CitationResult, SourceRecord, WorkRef
 
@@ -18,6 +20,34 @@ def search(gateway: HttpGateway, query: str, limit: int = 12) -> list[SourceReco
             },
         ).json()
     )
+
+
+def recent(
+    gateway: HttpGateway, query: str, start: date, end: date, max_pages: int = 20
+) -> list[SourceRecord]:
+    """Records first indexed by Europe PMC (FIRST_IDATE) between `start` and `end`, inclusive.
+
+    Includes Europe PMC preprints (source PPR). Pages with cursorMark and raises past
+    `max_pages` instead of truncating.
+    """
+    if start > end:
+        raise ValueError("The window start must not be after its end")
+    params = {
+        "query": f"({query}) AND FIRST_IDATE:[{start.isoformat()} TO {end.isoformat()}]",
+        "format": "json",
+        "resultType": "core",
+        "pageSize": 100,
+        "cursorMark": "*",
+    }
+    studies = []
+    for _ in range(max_pages):
+        payload = gateway.get(f"{EUROPE_PMC}/search", params).json()
+        studies.extend(parse_search(payload))
+        cursor = payload.get("nextCursorMark")
+        if not payload["resultList"]["result"] or not cursor or cursor == params["cursorMark"]:
+            return studies
+        params = params | {"cursorMark": cursor}
+    raise ValueError(f"More than {max_pages} pages of Europe PMC records; narrow the window.")
 
 
 def parse_search(payload: dict) -> list[SourceRecord]:

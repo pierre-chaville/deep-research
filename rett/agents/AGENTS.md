@@ -8,6 +8,7 @@ A LangChain Deep Agent (`deepagents` on LangGraph) that runs a multi-hop literat
 - `python -m rett research resume RUN_ID`: rebuilds the agent and continues from the run files.
 - `python -m rett research status [RUN_ID]`
 - `python -m rett eval score RUN_ID --scenario adult-communication` and `eval run --scenario …` (`rett/evaluation.py`, scenarios in `eval/scenarios/`, scores in the git-ignored `eval/results/`).
+- Escalation runs from the weekly watch (`python -m rett watch run`) call `orchestrator.start(..., seed_sub_questions=..., seeded_by=...)`: the plan starts at version 1 with the rule's sub-questions, the seed is recorded as a plan revision, and `run.json` names `seeded_by`.
 - In code: `orchestrator.start(...)` creates the workspace, `orchestrator.run(ws, sources, orchestrator_model, subagent_model, resume)` runs it and always leaves a `report.md`.
 
 ## Modules
