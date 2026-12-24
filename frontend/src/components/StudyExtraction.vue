@@ -1,9 +1,12 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { Disclosure, DisclosureButton, DisclosurePanel } from '@headlessui/vue'
 import ExtractionFields from './ExtractionFields.vue'
 
-const props = defineProps({ studyUrl: { type: String, required: true } })
+const props = defineProps({
+  studyUrl: { type: String, required: true },
+  open: { type: Boolean, default: false }, // start expanded and loaded (study page)
+})
 const extraction = ref(null)
 const loaded = ref(false)
 const loading = ref(false)
@@ -79,10 +82,13 @@ async function loadExtraction() {
     loading.value = false
   }
 }
+onMounted(() => {
+  if (props.open) loadExtraction()
+})
 </script>
 
 <template>
-  <Disclosure v-slot="{ open }">
+  <Disclosure v-slot="{ open }" :default-open="props.open">
     <DisclosureButton
       class="mt-3 block text-sm font-semibold text-emerald-800 dark:text-emerald-300"
       @click="!open && loadExtraction()">

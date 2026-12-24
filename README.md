@@ -76,6 +76,7 @@ Sources over the input budget are rejected with an actionable error. Quote verif
 - `ingest` searches PubMed, Europe PMC, ClinicalTrials.gov and CTIS (by medical condition), saves the records and indexes the archived responses. Failed sources are listed, never silently skipped.
 - `embed` sends stored passages (public source text only) to `RETT_MODEL_EMBEDDING` through OpenRouter and stores 1536-dimension vectors. Passages under 40 characters are skipped and long ones are embedded from their first 6,000 characters.
 - `kb query` combines full-text and semantic rankings (reciprocal rank fusion), optionally restricted by the extraction vocabularies. Each hit shows its evidence class labels, or "not extracted yet". `--no-semantic` avoids the embedding call for the query text.
+- In the web app, **Knowledge base** offers the same search and comparison, a study page (sources, current extraction with its quotes, extraction attempts, stored passages, registry history, and the research runs and watch weeks that cite it) and the scope of what is stored. Semantic matching is opt-in there because it sends the search text to OpenRouter.
 - `kb compare` counts studies with an accepted extraction per pair of values, split by evidence basis. Counts cover only what has been ingested and extracted: an empty cell is not evidence that no study exists.
 
 ## Run a research investigation

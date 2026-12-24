@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 
 import psycopg
 from psycopg import sql
+from psycopg.rows import dict_row
 
 from .database import vector_literal
 
@@ -235,6 +236,14 @@ def compare(url: str, rows: str, cols: str, filters: dict[str, str] | None = Non
     return matrix
 
 
+def axis_values(matrix: Matrix) -> tuple[list[str], list[str]]:
+    """Row and column values in display order, "(not classified)" last."""
+    return (
+        sorted({row for row, _ in matrix.cells}, key=_order),
+        sorted({col for _, col in matrix.cells}, key=_order),
+    )
+
+
 def render_markdown(matrix: Matrix) -> str:
     row_values = sorted({row for row, _ in matrix.cells}, key=_order)
     col_values = sorted({col for _, col in matrix.cells}, key=_order)
@@ -278,3 +287,136 @@ def _order(value: str):
 
 def _order_item(item):
     return _order(item[0])
+
+
+PASSAGE_LIMIT = 100  # passages returned on a study page; the total is reported
+
+
+def stats(url: str, embedding_model: str) -> dict:
+    """What the knowledge base holds. Every count covers stored records only."""
+    with psycopg.connect(url, connect_timeout=5, row_factory=dict_row) as conn:
+        totals = conn.execute(
+            """
+            SELECT (SELECT count(*) FROM study) AS studies,
+                   (SELECT count(*) FROM source_snapshot) AS snapshots,
+                   (SELECT count(*) FROM current_extraction) AS extracted,
+                   (SELECT count(DISTINCT snapshot.study_id) FROM extraction_run AS run
+                    JOIN source_snapshot AS snapshot ON snapshot.id = run.snapshot_id
+                    WHERE run.status = 'quarantined'
+                      AND snapshot.study_id NOT IN (SELECT study_id FROM current_extraction))
+                       AS quarantined_only,
+                   (SELECT count(*) FROM evidence_passage) AS passages,
+                   (SELECT count(*) FROM passage_embedding WHERE model = %s) AS embedded,
+                   (SELECT max(observed_at) FROM source_snapshot) AS last_stored
+            """,
+            (embedding_model,),
+        ).fetchone()
+        by_source = conn.execute(
+            """
+            SELECT source, count(DISTINCT study_id) AS studies FROM source_snapshot
+            GROUP BY source ORDER BY studies DESC, source
+            """
+        ).fetchall()
+        by_label = {}
+        for name in ("publication_status", "evidence_basis", "study_design", "age_group"):
+            rows = conn.execute(
+                sql.SQL(
+                    """
+                    SELECT extracted.{column} AS value, count(*) AS studies
+                    FROM current_extraction AS run
+                    JOIN extracted_study AS extracted ON extracted.run_id = run.id
+                    GROUP BY 1 ORDER BY studies DESC
+                    """
+                ).format(column=sql.Identifier(name))
+            ).fetchall()
+            by_label[name] = {row["value"] or UNCLASSIFIED: row["studies"] for row in rows}
+    return totals | {
+        "not_extracted": totals["studies"] - totals["extracted"] - totals["quarantined_only"],
+        "by_source": by_source,
+        "by_label": by_label,
+        "embedding_model": embedding_model,
+    }
+
+
+def study_page(url: str, study_id: int, embedding_model: str) -> dict | None:
+    """One study across its sources: identifiers, snapshots, extraction runs and passages."""
+    with psycopg.connect(url, connect_timeout=5, row_factory=dict_row) as conn:
+        study = conn.execute("SELECT id, metadata FROM study WHERE id = %s", (study_id,)).fetchone()
+        if study is None:
+            return None
+        identifiers = conn.execute(
+            """
+            SELECT scheme, identifier FROM study_identifier WHERE study_id = %s
+            ORDER BY scheme, identifier
+            """,
+            (study_id,),
+        ).fetchall()
+        snapshots = conn.execute(
+            """
+            SELECT id, source, external_id, url, observed_at, payload->>'title' AS title,
+                   payload->>'registry_type' AS registry_type
+            FROM source_snapshot WHERE study_id = %s ORDER BY observed_at, id
+            """,
+            (study_id,),
+        ).fetchall()
+        runs = conn.execute(
+            """
+            SELECT run.id, run.snapshot_id, run.status, run.model, run.requested_model,
+                   run.prompt_version, run.schema_version, run.finished_at, run.cost_usd,
+                   quarantine.reason AS quarantine_reason,
+                   run.id = (SELECT id FROM current_extraction WHERE study_id = %(id)s)
+                       AS current
+            FROM extraction_run AS run
+            JOIN source_snapshot AS snapshot ON snapshot.id = run.snapshot_id
+            LEFT JOIN extraction_quarantine AS quarantine ON quarantine.run_id = run.id
+            WHERE snapshot.study_id = %(id)s ORDER BY run.finished_at DESC, run.id DESC
+            """,
+            {"id": study_id},
+        ).fetchall()
+        passage_total = conn.execute(
+            """
+            SELECT count(*) AS n FROM evidence_passage AS passage
+            JOIN source_snapshot AS snapshot ON snapshot.id = passage.snapshot_id
+            WHERE snapshot.study_id = %s
+            """,
+            (study_id,),
+        ).fetchone()["n"]
+        passages = conn.execute(
+            """
+            SELECT passage.id, passage.snapshot_id, passage.locator, passage.section,
+                   passage.url, passage.passage AS text, passage.quantitative,
+                   EXISTS (SELECT 1 FROM passage_embedding AS embedding
+                           WHERE embedding.passage_id = passage.id AND embedding.model = %s)
+                       AS embedded
+            FROM evidence_passage AS passage
+            JOIN source_snapshot AS snapshot ON snapshot.id = passage.snapshot_id
+            WHERE snapshot.study_id = %s ORDER BY passage.snapshot_id, passage.id LIMIT %s
+            """,
+            (embedding_model, study_id, PASSAGE_LIMIT),
+        ).fetchall()
+    for run in runs:
+        run["cost_usd"] = float(run["cost_usd"]) if run["cost_usd"] is not None else None
+    metadata = study["metadata"]
+    return {
+        "study_id": study_id,
+        "title": metadata.get("title"),
+        "url": metadata.get("url"),
+        "record": metadata,
+        "identifiers": identifiers,
+        "snapshots": snapshots,
+        "extraction_runs": runs,
+        "passages": passages,
+        "passage_total": passage_total,
+    }
+
+
+def study_titles(url: str, study_ids: list[int]) -> dict[int, dict]:
+    """Title, URL and identifiers of each study, for listing the studies of a matrix cell."""
+    if not study_ids:
+        return {}
+    with psycopg.connect(url, connect_timeout=5) as conn:
+        details = study_details(conn, study_ids)
+    return {
+        study_id: {"title": title, "url": record_url, "identifiers": identifiers, "labels": labels}
+        for study_id, (title, record_url, identifiers, labels) in details.items()
+    }

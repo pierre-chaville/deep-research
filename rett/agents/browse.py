@@ -187,3 +187,30 @@ def run_graph(run_id: str, runs: Path | None = None) -> dict:
     runs = runs or RUNS
     graph = Workspace.open(run_id, runs).graph()
     return {"nodes": list(graph["nodes"].values()), "edges": graph["edges"]}
+
+
+def runs_citing(identifiers: list[str], runs: Path | None = None) -> list[dict]:
+    """Runs whose evidence ledger quotes any of these identifiers (PMID:1, DOI:..., NCT...).
+
+    Identifiers are compared case-insensitively. Returns run ID, question and entry IDs.
+    """
+    runs = runs or RUNS
+    wanted = {identifier.casefold() for identifier in identifiers}
+    if not wanted or not runs.exists():
+        return []
+    found = []
+    for name in sorted(
+        (path.name for path in runs.iterdir() if RUN_ID.match(path.name)), reverse=True
+    ):
+        if not (runs / name / "run.json").exists():
+            continue
+        ws = Workspace(runs / name)
+        entries = [
+            entry.id
+            for entry in _jsonl(ws, "evidence_ledger.jsonl", LedgerEntry)
+            if entry.identifier.casefold() in wanted
+        ]
+        if entries:
+            question = ws.read_json("run.json", {}).get("question", "")
+            found.append({"run_id": name, "question": question, "entry_ids": entries})
+    return found

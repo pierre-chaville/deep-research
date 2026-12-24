@@ -38,13 +38,16 @@ Router and navigation, `api.js` (`getJson`), `labels.js`, and the shared compone
 - A run in progress is re-read every 5 seconds.
 - Backend: `rett/agents/browse.py`, `GET /api/runs`, `/api/runs/{id}`, `/api/runs/{id}/report`, `/api/runs/{id}/graph`; `TaskGuard` writes `spawns.jsonl`.
 
-## Phase 2: knowledge base
+## Phase 2: knowledge base (done)
+
+Views: `/kb` (search and scope), `/kb/compare` (matrix) and `/kb/studies/{id}` (study page). The study page already shows the registry version history of a trial, so phase 3 links to it rather than adding a separate trial page.
+
 
 - Search over the hybrid `kb.query` with filters (design, evidence basis, age group, modality, endpoint domain), showing which ranking matched (full text, vector).
 - Study page: identifiers and snapshots from each source, the current extraction with field evidence and its basis (quoted, classified, structured), findings, passages, trial version history, and the research runs and watch weeks that cite the study.
 - Comparison matrix over `kb.compare`, cells listing their studies, CSV export.
 - Scope panel: counts by evidence class, extracted, quarantined and not extracted, labelled as covering stored records only.
-- Endpoints: `/api/kb/search`, `/api/kb/studies/{id}`, `/api/kb/compare`, `/api/kb/stats`.
+- Endpoints: `/api/kb/vocabularies`, `/api/kb/search`, `/api/kb/studies/{id}`, `/api/kb/compare`, `/api/kb/compare.csv`, `/api/kb/stats`.
 
 ## Phase 3: weekly watch
 

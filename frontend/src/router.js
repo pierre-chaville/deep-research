@@ -4,6 +4,25 @@ import SearchView from './views/SearchView.vue'
 const routes = [
   { path: '/', name: 'search', component: SearchView, meta: { title: 'Literature search' } },
   {
+    path: '/kb',
+    name: 'kb',
+    component: () => import('./views/KbView.vue'),
+    meta: { title: 'Knowledge base' },
+  },
+  {
+    path: '/kb/compare',
+    name: 'kb-compare',
+    component: () => import('./views/KbCompareView.vue'),
+    meta: { title: 'Compare studies' },
+  },
+  {
+    path: '/kb/studies/:studyId(\\d+)',
+    name: 'study',
+    component: () => import('./views/StudyView.vue'),
+    props: true,
+    meta: { title: 'Study' },
+  },
+  {
     path: '/runs',
     name: 'runs',
     component: () => import('./views/RunsView.vue'),

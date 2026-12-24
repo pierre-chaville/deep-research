@@ -70,3 +70,20 @@ export function formatDuration(seconds) {
 export const formatCost = (value) => (value == null ? null : `$${Number(value).toFixed(value < 1 ? 4 : 2)}`)
 
 export const percent = (fraction) => (fraction == null ? null : `${Math.round(fraction * 100)} %`)
+
+export const dimensionLabels = {
+  modality: 'Modality',
+  endpoint_domain: 'Endpoint domain',
+  study_design: 'Study design',
+  evidence_basis: 'Evidence basis',
+  publication_status: 'Publication status',
+  age_group: 'Age group',
+}
+
+// A value of one of the vocabularies above, for display.
+export function vocabularyLabel(dimension, value) {
+  if (value == null) return null
+  if (dimension === 'publication_status') return publicationLabels[value] ?? humanize(value)
+  if (dimension === 'evidence_basis') return basisLabels[value] ?? humanize(value)
+  return humanize(value)
+}

@@ -1,12 +1,15 @@
+from dataclasses import asdict
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Any, Literal, get_args
 from xml.etree import ElementTree
 
 import httpx
 import psycopg
-from fastapi import FastAPI, HTTPException, Path, Query
+from fastapi import Depends, FastAPI, HTTPException, Path, Query
+from fastapi.responses import PlainTextResponse
 from pydantic import Field, HttpUrl, ValidationError
 
+from . import kb
 from .agents import browse
 from .archive import configured_archive
 from .database import (
@@ -18,8 +21,21 @@ from .database import (
     study_identifiers,
     urls_with_extractions,
 )
-from .models import Record, SourceRecord, StudyExtraction
+from .http import HttpGateway
+from .llm import DEFAULT_EMBEDDING_MODEL, LLMError, OpenRouter
+from .models import (
+    AgeGroup,
+    EndpointDomain,
+    EvidenceBasis,
+    Modality,
+    PublicationStatus,
+    Record,
+    SourceRecord,
+    StudyDesign,
+    StudyExtraction,
+)
 from .sources import Sources
+from .watch import store as watch_store
 
 app = FastAPI(title="Rett Research Assistant")
 RunId = Annotated[str, Path(pattern=r"^\d{8}T\d{6}Z-[0-9a-f]{6}$")]
@@ -161,3 +177,245 @@ def get_run_report(run_id: RunId) -> ReportResponse:
 @app.get("/api/runs/{run_id}/graph", response_model=GraphResponse)
 def get_run_graph(run_id: RunId) -> GraphResponse:
     return GraphResponse.model_validate(_read_run(browse.run_graph, run_id))
+
+
+# Knowledge base (Module B read side). Counts and results cover stored records only.
+KB_VOCABULARIES = {
+    "modality": Modality,
+    "endpoint_domain": EndpointDomain,
+    "study_design": StudyDesign,
+    "evidence_basis": EvidenceBasis,
+    "publication_status": PublicationStatus,
+    "age_group": AgeGroup,
+}
+Dimension = Literal[
+    "modality",
+    "endpoint_domain",
+    "study_design",
+    "evidence_basis",
+    "publication_status",
+    "age_group",
+]
+
+
+class KbHit(Record):
+    study_id: int
+    score: float
+    title: str | None
+    url: str | None
+    identifiers: dict[str, str]
+    labels: dict[str, str | None] = Field(description="Empty when the study was never extracted.")
+    locator: str
+    snippet: str = Field(description="Excerpt of the best-matching stored passage.")
+    matched_by: list[str] = Field(description='"text" and/or "semantic".')
+
+
+class KbSearchResponse(Record):
+    hits: list[KbHit]
+    searched: dict[str, str] = Field(description="The text and filters that were applied.")
+    semantic: Literal["used", "off", "unavailable"]
+    semantic_note: str | None = None
+
+
+class MatrixCell(Record):
+    row: str
+    col: str
+    by_basis: dict[str, list[int]] = Field(description="Evidence basis -> study IDs.")
+
+
+class KbMatrixResponse(Record):
+    rows: str
+    cols: str
+    row_values: list[str]
+    col_values: list[str]
+    cells: list[MatrixCell]
+    studies: int = Field(description="Studies with an accepted extraction in the matrix.")
+    titles: dict[str, dict[str, Any]] = Field(description="Study ID -> title, URL, identifiers.")
+
+
+class KbStudyResponse(Record):
+    study_id: int
+    title: str | None
+    url: str | None
+    record: dict[str, Any] = Field(description="Merged metadata from every source snapshot.")
+    identifiers: list[dict[str, Any]]
+    snapshots: list[dict[str, Any]]
+    extraction_runs: list[dict[str, Any]]
+    passages: list[dict[str, Any]]
+    passage_total: int
+    trial: dict[str, Any] | None = Field(description="Watch versions and typed changes.")
+    research_runs: list[dict[str, Any]] = Field(description="Runs whose ledger quotes the study.")
+    watch_weeks: list[dict[str, Any]] = Field(description="Weeks that listed it as new or updated.")
+    research_runs_error: str | None = Field(
+        default=None, description="Set when the research run files could not be read."
+    )
+
+
+def kb_filters(
+    modality: Modality | None = None,
+    endpoint_domain: EndpointDomain | None = None,
+    study_design: StudyDesign | None = None,
+    evidence_basis: EvidenceBasis | None = None,
+    publication_status: PublicationStatus | None = None,
+    age_group: AgeGroup | None = None,
+) -> dict[str, str]:
+    """Filters on the current extraction, shared by search, compare and the CSV export."""
+    values = {
+        "modality": modality,
+        "endpoint_domain": endpoint_domain,
+        "study_design": study_design,
+        "evidence_basis": evidence_basis,
+        "publication_status": publication_status,
+        "age_group": age_group,
+    }
+    return {name: value for name, value in values.items() if value}
+
+
+KbFilters = Annotated[dict[str, str], Depends(kb_filters)]
+
+
+def _kb_url() -> str:
+    if not (url := database_url()):
+        raise HTTPException(503, "The knowledge base needs DATABASE_URL. Set it in .env.")
+    return url
+
+
+def _kb_error(error: psycopg.Error) -> HTTPException:
+    if isinstance(error, psycopg.errors.UndefinedTable):
+        return HTTPException(503, "Knowledge-base tables are missing. Run python -m rett migrate.")
+    return HTTPException(503, "Could not query the knowledge base. Check the database.")
+
+
+def _embedding_model() -> str:
+    return setting("RETT_MODEL_EMBEDDING") or DEFAULT_EMBEDDING_MODEL
+
+
+def _embed_query(text: str) -> tuple[list[float] | None, str | None]:
+    """The query's embedding, or None and the reason semantic matching is unavailable."""
+    if not (key := setting("OPENROUTER_API_KEY")):
+        return None, "OPENROUTER_API_KEY is not set: text matching only."
+    try:
+        with httpx.Client(timeout=30) as client:
+            llm = OpenRouter(HttpGateway(client, configured_archive()), key)
+            [vector], _ = llm.embed(_embedding_model(), [text])
+    except (httpx.HTTPError, LLMError, ValueError):
+        return None, "The embedding request failed: text matching only. Try again."
+    return vector, None
+
+
+@app.get("/api/kb/vocabularies", response_model=dict[str, list[str]])
+def kb_vocabularies() -> dict[str, list[str]]:
+    return {name: list(get_args(vocabulary)) for name, vocabulary in KB_VOCABULARIES.items()}
+
+
+@app.get("/api/kb/search", response_model=KbSearchResponse)
+def kb_search(
+    filters: KbFilters,
+    q: str | None = Query(default=None, min_length=2, max_length=400),
+    semantic: bool = True,
+    limit: int = Query(default=20, ge=1, le=100),
+) -> KbSearchResponse:
+    if not q and not filters:
+        raise HTTPException(422, "Give search text, at least one filter, or both.")
+    url = _kb_url()
+    vector, note, mode = None, None, "off"
+    if q and semantic:
+        vector, note = _embed_query(q)
+        mode = "used" if vector is not None else "unavailable"
+    try:
+        hits = kb.query(url, q, vector, _embedding_model(), filters, limit)
+    except psycopg.Error as error:
+        raise _kb_error(error) from None
+    return KbSearchResponse(
+        hits=[
+            KbHit.model_validate(asdict(hit) | {"matched_by": list(hit.matched_by)}) for hit in hits
+        ],
+        searched=({"text": q} if q else {}) | filters,
+        semantic=mode,
+        semantic_note=note,
+    )
+
+
+def _matrix(rows: str, cols: str, filters: dict[str, str]) -> kb.Matrix:
+    try:
+        return kb.compare(_kb_url(), rows, cols, filters)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
+    except psycopg.Error as error:
+        raise _kb_error(error) from None
+
+
+@app.get("/api/kb/compare", response_model=KbMatrixResponse)
+def kb_compare(rows: Dimension, cols: Dimension, filters: KbFilters) -> KbMatrixResponse:
+    matrix = _matrix(rows, cols, filters)
+    ids = sorted(
+        {i for by_basis in matrix.cells.values() for ids in by_basis.values() for i in ids}
+    )
+    try:
+        titles = kb.study_titles(_kb_url(), ids)
+    except psycopg.Error as error:
+        raise _kb_error(error) from None
+    row_values, col_values = kb.axis_values(matrix)
+    return KbMatrixResponse(
+        rows=rows,
+        cols=cols,
+        row_values=row_values,
+        col_values=col_values,
+        cells=[
+            MatrixCell(row=row, col=col, by_basis=by_basis)
+            for (row, col), by_basis in sorted(matrix.cells.items())
+        ],
+        studies=matrix.studies,
+        titles={str(study_id): value for study_id, value in titles.items()},
+    )
+
+
+@app.get("/api/kb/compare.csv", response_class=PlainTextResponse)
+def kb_compare_csv(rows: Dimension, cols: Dimension, filters: KbFilters) -> PlainTextResponse:
+    matrix = _matrix(rows, cols, filters)
+    return PlainTextResponse(
+        kb.render_csv(matrix),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="kb-{rows}-by-{cols}.csv"'},
+    )
+
+
+@app.get("/api/kb/stats", response_model=dict[str, Any])
+def kb_stats() -> dict[str, Any]:
+    try:
+        return kb.stats(_kb_url(), _embedding_model())
+    except psycopg.Error as error:
+        raise _kb_error(error) from None
+
+
+@app.get("/api/kb/studies/{study_id}", response_model=KbStudyResponse)
+def kb_study(study_id: Annotated[int, Path(ge=1)]) -> KbStudyResponse:
+    url = _kb_url()
+    try:
+        page = kb.study_page(url, study_id, _embedding_model())
+        if page is None:
+            raise HTTPException(404, f"No stored study {study_id}.")
+        ncts = [i["identifier"].upper() for i in page["identifiers"] if i["scheme"] == "nct"]
+        trial = watch_store.trial_history(url, ncts[0]) if ncts else None
+        weeks = watch_store.weeks_listing_study(url, study_id)
+    except psycopg.Error as error:
+        raise _kb_error(error) from None
+    prefixes = {"pmid": "PMID:", "doi": "DOI:", "nct": "", "euct": "EU-CT:"}
+    cited = [
+        prefixes.get(item["scheme"], f"{item['scheme']}:") + item["identifier"]
+        for item in page["identifiers"]
+    ]
+    research_runs, runs_error = [], None
+    try:
+        research_runs = browse.runs_citing(cited)
+    except browse.READ_ERRORS:
+        runs_error = "Could not read the research run files; runs citing this study are not listed."
+    return KbStudyResponse.model_validate(
+        page
+        | {
+            "trial": trial if trial and trial["versions"] else None,
+            "research_runs": research_runs,
+            "watch_weeks": weeks,
+            "research_runs_error": runs_error,
+        }
+    )

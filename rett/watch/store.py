@@ -365,3 +365,55 @@ def update_event(
             """,
             (status, run_id, stop_reason, cost_usd, report_path, event_id),
         )
+
+
+def trial_history(url: str, trial_id: str) -> dict:
+    """Every stored version of one trial, oldest first, and the typed changes between them."""
+    with _connect(url) as conn:
+        versions = conn.execute(
+            """
+            SELECT id, fields, last_update_posted, observed_at, observed_week, last_observed_at
+            FROM trial_version WHERE trial_id = %s ORDER BY observed_at, id
+            """,
+            (trial_id,),
+        ).fetchall()
+        changes = conn.execute(
+            """
+            SELECT id, from_version, to_version, change_type, field, locator, old_value,
+                   new_value, detail, detected_week
+            FROM trial_change WHERE trial_id = %s ORDER BY id
+            """,
+            (trial_id,),
+        ).fetchall()
+    return {
+        "versions": versions,
+        "changes": [
+            row
+            | {
+                "summary": TrialChange(
+                    change_type=row["change_type"],
+                    field=row["field"],
+                    locator=row["locator"],
+                    old=row["old_value"],
+                    new=row["new_value"],
+                    detail=row["detail"],
+                ).summary()
+            }
+            for row in changes
+        ],
+    }
+
+
+def weeks_listing_study(url: str, study_id: int) -> list[dict]:
+    """Watch weeks whose poll or trials step listed the study as new or updated."""
+    with _connect(url) as conn:
+        return conn.execute(
+            """
+            SELECT week, array_agg(step ORDER BY step) AS steps FROM watch_step
+            WHERE status = 'done' AND step IN ('poll', 'trials')
+              AND jsonb_path_exists(result, '$.**.study_id ? (@ == $id)',
+                                    jsonb_build_object('id', %s::bigint))
+            GROUP BY week ORDER BY week DESC
+            """,
+            (study_id,),
+        ).fetchall()

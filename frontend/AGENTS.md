@@ -9,9 +9,10 @@ Vue 3 with Vite 7, plain JavaScript (no TypeScript), Tailwind CSS v4 through `@t
 | `src/App.vue`, `src/router.js` | Shell (navigation, theme) and routes; views are lazy-loaded |
 | `src/api.js` | `getJson`: the one fetch helper (relative `/api` URLs, `detail` messages) |
 | `src/labels.js` | Display labels for the backend vocabularies, identifier links, date and cost formatting |
-| `src/views/` | One component per route: `SearchView`, `RunsView`, `RunView` |
+| `src/views/` | One component per route: `SearchView`, `RunsView`, `RunView`, `KbView`, `KbCompareView`, `StudyView` |
 | `src/components/ui/` | Shared pieces: `AsyncState`, `Badge`, `EvidenceBadges`, `IdentifierLink`, `ModelText`, `QuoteBlock`, `NotReported`, `MeterBar`, `MarkdownView` |
 | `src/components/runs/` | The research-run tabs (overview, plan, rounds, sub-agents, evidence, critic checks, searches, citations, report) |
+| `src/components/kb/` | Knowledge-base pieces: vocabulary filters (`useVocabularies`, `KbFilters`), the scope panel, search hits, trial version history |
 
 ## Commands
 

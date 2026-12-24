@@ -1,10 +1,14 @@
 <script setup>
 import { ref } from 'vue'
-import { RouterLink, RouterView } from 'vue-router'
+import { RouterLink, RouterView, useRoute } from 'vue-router'
 
+const route = useRoute()
+// A section stays highlighted on its sub-pages (/kb/compare, /runs/<id>).
+const isCurrent = (to) => (to === '/' ? route.path === '/' : route.path === to || route.path.startsWith(`${to}/`))
 const darkMode = ref(document.documentElement.dataset.theme === 'dark')
 const links = [
   { to: '/', label: 'Literature search' },
+  { to: '/kb', label: 'Knowledge base' },
   { to: '/runs', label: 'Research runs' },
 ]
 
@@ -28,11 +32,11 @@ function toggleTheme() {
         <nav aria-label="Main">
           <ul class="flex flex-wrap gap-1">
             <li v-for="link in links" :key="link.to">
-              <RouterLink :to="link.to" custom v-slot="{ href, navigate, isActive, isExactActive }">
+              <RouterLink :to="link.to" custom v-slot="{ href, navigate }">
                 <a :href="href" @click="navigate"
-                  :aria-current="(link.to === '/' ? isExactActive : isActive) ? 'page' : undefined"
+                  :aria-current="isCurrent(link.to) ? 'page' : undefined"
                   class="block rounded-lg px-3 py-2 text-sm font-semibold hover:bg-emerald-950/5 dark:hover:bg-emerald-100/10"
-                  :class="(link.to === '/' ? isExactActive : isActive) ? 'bg-emerald-950/10 dark:bg-emerald-100/15' : 'text-emerald-950/75 dark:text-emerald-100/80'">
+                  :class="isCurrent(link.to) ? 'bg-emerald-950/10 dark:bg-emerald-100/15' : 'text-emerald-950/75 dark:text-emerald-100/80'">
                   {{ link.label }}
                 </a>
               </RouterLink>
