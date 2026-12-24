@@ -13,10 +13,11 @@ def main() -> None:
         detail = error.diag.message_primary
         if detail:
             raise SystemExit(f"Migration failed: {detail}") from None
-        raise SystemExit("Migration failed. Check DATABASE_URL and PostgreSQL availability.") from None
+        raise SystemExit(
+            "Migration failed. Check DATABASE_URL and PostgreSQL availability."
+        ) from None
     print("Database schema is ready.")
 
 
 if __name__ == "__main__":
     main()
-

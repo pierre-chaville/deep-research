@@ -7,12 +7,13 @@ Python 3.13, FastAPI, Pydantic v2, httpx, and psycopg 3 against PostgreSQL with 
 | Module | Owns | Must not |
 | --- | --- | --- |
 | `models.py` | Pydantic schemas (`Record`, `Study`, `Population`, `Finding`, `Evidence`) | Do I/O |
-| `sources.py` | `Sources`: HTTP connectors that turn upstream payloads into `Study` objects | Touch the database or FastAPI |
+| `http.py` | `HttpGateway`: the only outbound HTTP path for sources (spacing, retries) | Parse payloads or touch the database |
+| `sources/` | One module per connector (`pubmed.py`, `europepmc.py`, `trials.py`, `openalex.py`, `biorxiv.py`, `ctis.py`, `rsrt.py`, `irsf.py`; `html_text.py` turns untrusted HTML into text): a fetch function using the gateway plus a pure `parse_*` function. `Sources` in `__init__.py` is the facade callers use | Touch the database or FastAPI |
 | `database.py` | Connection settings, migrations, writes (`save_studies`), identifier reconciliation | Call external APIs |
 | `api.py` | HTTP routes, request validation, mapping failures to HTTP responses | Contain parsing or SQL |
 | `migrate.py` | CLI wrapper around `database.migrate` | |
 
-Keep this split when adding features. A new external source belongs in `sources.py`, or in a new module that `api.py` calls the same way. Keep HTTP handling out of the connectors. If an application or service layer becomes necessary, for example for the research orchestrator or the watch job, add it as a separate module rather than growing `api.py`.
+Keep this split when adding features. A new external source is a new module in `sources/`, exposed through a `Sources` method. Keep HTTP handling out of the connectors. If an application or service layer becomes necessary, for example for the research orchestrator or the watch job, add it as a separate module rather than growing `api.py`.
 
 ## Models
 
@@ -24,10 +25,15 @@ Keep this split when adding features. A new external source belongs in `sources.
 
 ## External sources
 
-- Every request goes through `Sources.get`. It spaces requests to the same host by at least 0.4 s, retries 429/5xx and transport errors up to 3 times, and honors `Retry-After` up to 10 s. Do not call `client.get` directly.
+- Every request goes through `HttpGateway.get` (`Sources.gateway`). It applies the host's `Policy` from `http.POLICIES` (default: at least 0.4 s between requests, 3 attempts on 429/5xx and transport errors, `Retry-After` honored up to 10 s), counts requests sent in `calls`, and emits an `http` span when given a `Tracer`. Do not call `client.get` directly.
+- `archive.py` stores every successful response under `RETT_ARCHIVE_DIR` (default `data/raw/`, git-ignored), keyed by a hash of method, URL and parameters. `RETT_HTTP_MODE` selects `live`, `read-through`, `replay` or `off`. Replay misses raise `ArchiveMiss`, an `httpx.HTTPError`, so they surface as unavailable sources. Parameters named in `archive.SECRET_PARAMS` (`api_key`, `mailto`, `email`) never reach cache keys, index files or traces; add new credential parameters there.
+- Tests that go through `api.search` must point `RETT_ARCHIVE_DIR` at a temporary directory, as `tests/test_literature.py` does.
 - The caller creates and owns the `httpx.Client` (currently `api.py`, with `timeout=12`). Connectors receive it and do not create their own.
 - Connectors raise on bad upstream data (`KeyError`, `ValueError`, `ValidationError`, `ElementTree.ParseError`, `httpx.HTTPError`). `api.search` catches exactly these per source and reports the source in `unavailable_sources`. It returns 502 only when every requested source failed. If you add exception types, keep the list specific; never use a bare `except`.
 - Validate path parameters before putting them in URLs, as `citations` and `full_text` do.
+- RSRT and IRSF pages are `OrgUpdate` records stored in `org_update`: organization communications, kept apart from studies and evidence passages. CTIS uses an undocumented portal API; keep its shape checks strict.
+- Credentials reach connectors through `Sources` arguments (`ncbi_api_key`, `openalex_api_key`); callers read them with `setting()`. A key may also change the host policy, as `http.NCBI_WITH_KEY` does.
+- Paginating connectors stop at an explicit page cap and raise with a "narrow it" message instead of truncating silently. When a source cannot return everything (OpenAlex cursor paging needs an API key), return the reported total and a `truncated` flag, as `openalex.CitationResult` does.
 - Upstream API references are linked in [ARCHITECTURE.md](../ARCHITECTURE.md#source-connectors).
 
 ## Persistence
@@ -36,11 +42,13 @@ Keep this split when adding features. A new external source belongs in `sources.
 - Use raw SQL with psycopg parameters (`%s` / `%(name)s`) and `psycopg.sql.Identifier` for identifiers. Never build SQL from strings.
 - Writes that reconcile study IDs, and migrations, take `pg_advisory_xact_lock(WRITE_LOCK)` inside the transaction. New writers that touch `study` or `study_identifier` must take the same lock.
 - Writes are idempotent. Snapshots deduplicate on `(source, external_id, content_hash)`, and identifiers are lowercased in `study_identifiers`. Preserve both properties.
+- Identifier schemes in `study_identifier` are `pmid`, `doi`, `nct` and `euct` (`trial_scheme`). Snapshots store the source's native ID in `external_id` (`external_id()`).
+- `raw_response` indexes the archived bodies (`save_raw_responses`); the bodies stay on disk. `citation_edge` stores edges keyed by `WorkRef.key()`, so cited works need not be saved studies; resolve them by joining `study_identifier`. The legacy `citation` table is unused by new code.
 - The API saves every discovered record, including duplicates across sources. Deduplication is for display only (see `test_api_persists_each_source_record_before_display_deduplication`).
 - **Migrations** are numbered SQL files in `migrations/`: `NNN_<snake_case_name>.sql`, three digits, the next unused number, applied in numeric order.
   - Never edit, renumber or delete a migration once it is committed. Fix mistakes with a new migration.
   - Keep each file safe to re-run (`IF NOT EXISTS`, `IF EXISTS`), because `rett.migrate` can run against a database that already has it.
-  - Known gap: `database.migrate()` still hard-codes `001_initial.sql`, and no table records which migrations have run. The first task that adds `002_*.sql` must change `migrate()` to apply every `migrations/NNN_*.sql` in order under `WRITE_LOCK`, and test that with `tests/test_database.py`.
+  - `database.migrate()` applies numbered SQL files in order in one transaction under `WRITE_LOCK`. It re-runs idempotent migrations on each invocation.
 
 ## Tests
 
@@ -50,9 +58,9 @@ Keep this split when adding features. A new external source belongs in `sources.
 - For each new connector, cover the parsing contract with a fixture, a failure that lands in `unavailable_sources`, and missing fields that stay `None`.
 - Benchmark questions from the project brief (adult communication, mouse-to-trial gaps, and others) make good scenario names. Keep their fixtures synthetic.
 
-## LLM and agent code (not yet implemented)
+## Extraction and planned agent code
 
-Agent orchestration uses **LangChain Deep Agents** (the `deepagents` package, built on LangGraph). No agent code, prompts or LLM provider exist in the repository yet, and the provider and models are still undecided. When you add this code:
+The explicit `rett.extract` operator command coordinates OpenRouter extraction from saved public records. `passages.py` parses the inputs, `extraction.py` validates the structured response and grounds the excerpts, and `database.py` stores the extraction run. Agent orchestration will use **LangChain Deep Agents** (the `deepagents` package, built on LangGraph). When you add agent code:
 
 - Put it in its own package, `rett/agents/`, and create `rett/agents/AGENTS.md` in the same change. Describe the entry points, subagents, tools, state and persistence, budgets and evaluation as they are actually implemented.
 - Check the current `deepagents` and LangGraph APIs in their official documentation before writing code. Do not rely on remembered signatures. Pin both in `requirements.txt` with bounded ranges.
