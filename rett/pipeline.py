@@ -109,9 +109,12 @@ def describe_error(error: Exception) -> str:
     message, which is untrusted text, kept short and labelled as the server's.
     """
     if isinstance(error, httpx.HTTPStatusError):
+        status = f"{type(error).__name__} {error.response.status_code}"
+        if "html" in error.response.headers.get("content-type", ""):
+            return f"{status}; the server returned an HTML error page"
         message = " ".join(error.response.text.split())[:120]
         detail = f'; server said: "{message}"' if message else ""
-        return f"{type(error).__name__} {error.response.status_code}{detail}"
+        return f"{status}{detail}"
     return type(error).__name__
 
 

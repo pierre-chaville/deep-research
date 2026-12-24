@@ -160,7 +160,36 @@ def step_windows(watch: Watch, results: dict) -> dict:
             "end": end.isoformat(),
             "first_poll": source not in marks,
         }
-    return {"windows": windows}
+    # Fixed here, like the windows, so a resumed week judges "new" the same way.
+    cutoff = store.records_cutoff(watch.url, watch.week)
+    return {"windows": windows, "new_after": cutoff.isoformat() if cutoff else None}
+
+
+def _new_after(results: dict) -> datetime | None:
+    cutoff = results["windows"].get("new_after")
+    return datetime.fromisoformat(cutoff) if cutoff else None
+
+
+def _after(moment: datetime | None, cutoff: datetime | None) -> bool:
+    """Stored after the cutoff; a moment that cannot be read counts as new."""
+    return cutoff is None or moment is None or moment > cutoff
+
+
+def _classify(watch: Watch, results: dict, records, saved) -> tuple[list, list]:
+    """(new, updated) items. New: the study was first stored after the cutoff. Updated: an
+    older study whose current snapshot was first stored after it. Judged from storage times,
+    not from whether this call inserted the row, so records saved by a dry run, an
+    interrupted attempt or a search in the web app since the last week still count."""
+    cutoff = _new_after(results)
+    first = store.study_first_observed(watch.url, [s.study_id for s in saved])
+    stored = store.snapshot_observed(watch.url, [s.snapshot_id for s in saved])
+    new, updated = [], []
+    for record, item in zip(records, saved, strict=True):
+        if _after(first.get(item.study_id), cutoff):
+            new.append(_record_item(record, item))
+        elif _after(stored.get(item.snapshot_id), cutoff):
+            updated.append(_record_item(record, item))
+    return new, updated
 
 
 def _window(results: dict, source: str) -> tuple[datetime, datetime]:
@@ -211,24 +240,31 @@ def step_poll(watch: Watch, results: dict) -> dict:
             polls[source] = {"status": "failed", "error": describe_error(error), "results": 0}
             continue
         polls[source] = {"status": "ok", "results": len(fetched)} | (
-            _save_org(watch, fetched) if source in ORG_SOURCES else _save_records(watch, fetched)
+            _save_org(watch, results, fetched)
+            if source in ORG_SOURCES
+            else _save_records(watch, results, fetched)
         )
     return {"polls": polls}
 
 
-def _save_records(watch: Watch, records: list[SourceRecord]) -> dict:
-    saved = save_studies(watch.url, records)
-    new = [_record_item(r, s) for r, s in zip(records, saved, strict=True) if s.new_study]
-    updated = [
-        _record_item(r, s)
-        for r, s in zip(records, saved, strict=True)
-        if s.new_snapshot and not s.new_study
-    ]
+def _save_records(watch: Watch, results: dict, records: list[SourceRecord]) -> dict:
+    new, updated = _classify(watch, results, records, save_studies(watch.url, records))
     return {"new": new, "updated": updated}
 
 
-def _save_org(watch: Watch, updates: list[OrgUpdate]) -> dict:
-    statuses = save_org_updates(watch.url, updates)
+def _org_status(first: datetime | None, latest: datetime | None, cutoff) -> str:
+    if _after(first, cutoff):
+        return "new"
+    return "changed" if _after(latest, cutoff) else "unchanged"
+
+
+def _save_org(watch: Watch, results: dict, updates: list[OrgUpdate]) -> dict:
+    save_org_updates(watch.url, updates)
+    cutoff = _new_after(results)
+    observed = store.org_observed(watch.url, [(u.source, u.external_id) for u in updates])
+    statuses = [
+        _org_status(*observed.get((u.source, u.external_id), (None, None)), cutoff) for u in updates
+    ]
     items = [
         {
             "source": update.source,
@@ -265,7 +301,7 @@ def step_trials(watch: Watch, results: dict) -> dict:
         except SOURCE_ERRORS as error:
             failed.append({"trial_id": trial, "error": describe_error(error)})
     records = [parse_study(row) for row in rows]
-    saved = save_studies(watch.url, records)
+    new, _ = _classify(watch, results, records, save_studies(watch.url, records))
     changed = 0
     for row in rows:
         fields = tracked_fields(row)
@@ -280,7 +316,7 @@ def step_trials(watch: Watch, results: dict) -> dict:
         "status": "ok",
         "results": len(rows),
         "baseline": baseline,
-        "new": [_record_item(r, s) for r, s in zip(records, saved, strict=True) if s.new_study],
+        "new": new,
         "trials_changed": changed,
         "failed": failed,
         "not_refreshed": outside[watch.config.max_tracked_details :],
@@ -374,7 +410,12 @@ def _facts(watch: Watch, results: dict) -> list[dict]:
             }
         )
     if not results["trials"].get("baseline", True):
+        # A trial already in the knowledge base before this week (from a search, or one
+        # whose refresh failed earlier) is new to the version history, not a new registration.
+        added = {item["identifier"] for item in results["trials"].get("new", [])}
         for row in store.first_seen_this_week(watch.url, watch.week):
+            if row["trial_id"] not in added:
+                continue
             fields = row["fields"]
             known = store.known_interventions(watch.url, row["trial_id"])
             names = [item["name"] for item in fields["interventions"] if item["name"]]
@@ -560,7 +601,9 @@ def run_week(watch: Watch) -> dict:
 
     A dry run makes no model calls, records no steps and leaves the watermarks; it still
     saves the retrieved records and trial versions (idempotent writes to the knowledge base)
-    and writes `weekly_reports/YYYY-WW.dry-run.md`.
+    and writes `weekly_reports/YYYY-WW.dry-run.md`. Because "new" is judged from storage
+    times against the previous week's run (`windows.new_after`), the real run of the week
+    still reports what the dry run saved.
     """
     results = {} if watch.dry_run else store.done_steps(watch.url, watch.week)
     if not watch.dry_run:

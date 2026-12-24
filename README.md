@@ -120,7 +120,7 @@ It needs `DATABASE_URL`. Run `python -m rett migrate` first.
 - **Failed sources:** a source that fails keeps its watermark, so next week's window covers the gap. The digest's Coverage section lists every source with its window, result count and any failure. An empty week still reports what was searched.
 - **Labels:** registry changes and contradiction candidates are computed from structured fields. Escalation sections are model-written reports, labelled as such, with their own provenance checks.
 - **Without an API key:** if `OPENROUTER_API_KEY` is not set, nothing is extracted or escalated. The digest lists what was skipped.
-- **Dry run:** `--dry-run` still saves retrieved records and trial versions to the database. These writes are idempotent.
+- **Dry run:** `--dry-run` still saves retrieved records and trial versions to the database. These writes are idempotent, and the real run of the same week still lists those records as new.
 
 ### Schedule it
 

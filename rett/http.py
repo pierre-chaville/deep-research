@@ -24,6 +24,9 @@ POLICIES = {
     "api.openalex.org": Policy(min_interval=0.2),
     # bioRxiv publishes no limit; be polite.
     "api.biorxiv.org": Policy(min_interval=1.0),
+    # ClinicalTrials.gov answered 429 to a burst of per-trial requests at 0.4 s spacing
+    # (watch refresh of tracked trials); about one request a second, one more retry.
+    "clinicaltrials.gov": Policy(min_interval=1.2, attempts=4),
     # CTIS public portal API: undocumented, so stay slow.
     "euclinicaltrials.eu": Policy(min_interval=1.0),
     # Organization sites: at most one request every 5 s (IRSF robots.txt asks for 3 s).

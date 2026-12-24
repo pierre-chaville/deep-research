@@ -149,6 +149,13 @@ class ToolTests(unittest.TestCase):
             'HTTPStatusError 400; server said: "Error parsing query: Too complicated query"',
         )
         self.assertEqual(describe_error(httpx.ReadTimeout("slow")), "ReadTimeout")
+        page = httpx.Response(
+            429, html="<!doctype html><title>429</title>", request=request
+        )  # an HTML error page is named, not quoted
+        error = httpx.HTTPStatusError("429", request=request, response=page)
+        self.assertEqual(
+            describe_error(error), "HTTPStatusError 429; the server returned an HTML error page"
+        )
 
     def test_evidence_is_verified_deduplicated_and_labelled(self):
         self.run_tool("search_literature", query="Rett", sources=["pubmed"])

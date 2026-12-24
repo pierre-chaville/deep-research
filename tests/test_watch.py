@@ -1,6 +1,7 @@
 """Tests for Module C, the weekly watch.
 
-All identifiers are synthetic (NCT00000001, PMID 1, PMID 2), and so are all payloads.
+All identifiers are synthetic (NCT00000001 to NCT00000003, PMID 1, PMID 2), and so are all
+payloads.
 """
 
 import copy
@@ -17,9 +18,10 @@ import psycopg
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
-from rett.database import migrate
+from rett.database import migrate, save_studies
 from rett.http import HttpGateway
 from rett.sources import Sources, europepmc, pubmed
+from rett.sources.trials import parse_study
 from rett.watch import digest, store
 from rett.watch.rules import (
     EscalationLimits,
@@ -67,6 +69,16 @@ def trial_row(**status) -> dict:
             "contactsLocationsModule": {"locations": [{"city": "A"}, {"city": "B"}]},
         },
     }
+
+
+def phase1_row(nct: str, drug: str) -> dict:
+    """A synthetic phase 1 record under another synthetic NCT ID."""
+    row = copy.deepcopy(trial_row())
+    protocol = row["protocolSection"]
+    protocol["identificationModule"] = {"nctId": nct, "briefTitle": f"Synthetic trial {nct}"}
+    protocol["designModule"]["phases"] = ["PHASE1"]
+    protocol["armsInterventionsModule"] = {"interventions": [{"type": "DRUG", "name": drug}]}
+    return row
 
 
 ARTICLE = b"""<PubmedArticle><MedlineCitation><PMID>%s</PMID><Article><ArticleTitle>%s</ArticleTitle>
@@ -349,6 +361,7 @@ class SyntheticRegistry:
     def __init__(self):
         self.week = 1
         self.calls = []
+        self.new_trial_in_week2 = False  # NCT00000003, registered between the two weeks
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.calls.append(str(request.url))
@@ -368,6 +381,11 @@ class SyntheticRegistry:
             return httpx.Response(
                 200, json={"collection": [], "messages": [{"cursor": 0, "count": 0, "total": 0}]}
             )
+        if host == "clinicaltrials.gov" and path.endswith("/NCT00000002"):
+            # A trial known before the watch whose first refresh fails.
+            if self.week == 1:
+                return httpx.Response(404, text="synthetic outage")
+            return httpx.Response(200, json=phase1_row("NCT00000002", "Drug Y"))
         if host == "clinicaltrials.gov":
             row = trial_row()
             if self.week == 2:
@@ -375,7 +393,10 @@ class SyntheticRegistry:
                     overallStatus="ACTIVE_NOT_RECRUITING",
                     primaryCompletionDateStruct={"date": "2027-09-30", "type": "ESTIMATED"},
                 )
-            return httpx.Response(200, json={"studies": [row]})
+            rows = [row]
+            if self.week == 2 and self.new_trial_in_week2:
+                rows.append(phase1_row("NCT00000003", "Drug Z"))
+            return httpx.Response(200, json={"studies": rows})
         return httpx.Response(500, text=f"unexpected request {request.url}")
 
 
@@ -516,15 +537,39 @@ class TwoWeekReplayTests(unittest.TestCase):
         self.assertEqual(
             store.watermarks(self.url)["pubmed"], datetime(2026, 12, 9, 12, tzinfo=UTC)
         )
-        # The real run of the same week still sees the change found during the dry run.
+        self.assertEqual(
+            [i["identifier"] for i in results["poll"]["polls"]["pubmed"]["new"]], ["PMID:2"]
+        )
+        # The real run of the same week still sees the change found during the dry run,
+        # and still lists as new the record the dry run saved.
         tight = self.watch("2026-W51", datetime(2026, 12, 16, 12, tzinfo=UTC))
         tight.config = copy.replace(CONFIG, escalation_max_cost_usd=0.1)
         results = run_week(tight)
         [event] = results["escalate"]["events"]
         self.assertEqual(event["status"], "skipped_budget")
         self.assertEqual(self.escalations, [])
+        self.assertEqual(
+            [i["identifier"] for i in results["poll"]["polls"]["pubmed"]["new"]], ["PMID:2"]
+        )
         stored = json.dumps(store.save_events(self.url, "2026-W51", []), default=str)
         self.assertIn("skipped_budget", stored)
+
+    def test_only_trials_new_to_the_knowledge_base_count_as_new_registrations(self):
+        # NCT00000002 was stored before the watch began; its week-1 refresh fails.
+        save_studies(self.url, [parse_study(phase1_row("NCT00000002", "Drug Y"))])
+        week1 = run_week(self.watch("2026-W50", datetime(2026, 12, 9, 12, tzinfo=UTC)))
+        self.assertEqual([f["trial_id"] for f in week1["trials"]["failed"]], ["NCT00000002"])
+        self.assertIn("HTTPStatusError 404", week1["trials"]["failed"][0]["error"])
+        self.registry.week, self.registry.new_trial_in_week2 = 2, True
+        week2 = run_week(self.watch("2026-W51", datetime(2026, 12, 16, 12, tzinfo=UTC)))
+        self.assertEqual([i["identifier"] for i in week2["trials"]["new"]], ["NCT00000003"])
+        first_in_human = [
+            event["subject"]
+            for event in week2["materiality"]["events"]
+            if event["rule_id"] == "first_in_human"
+        ]
+        # NCT00000002 is first versioned this week but was already known: not new.
+        self.assertEqual(first_in_human, ["NCT00000003"])
 
 
 if __name__ == "__main__":

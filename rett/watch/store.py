@@ -92,6 +92,66 @@ def advance_watermarks(url: str, polled_through: dict[str, datetime]) -> None:
             )
 
 
+def records_cutoff(url: str, week: str) -> datetime | None:
+    """When an earlier week last finished saving records (its poll or trials step).
+
+    A record first stored after this moment is new to the watch, whoever stored it: a dry
+    run records no step, so what it saved still counts as new for the next real run.
+    None when no earlier week saved records: everything retrieved is new.
+    """
+    with _connect(url) as conn:
+        row = conn.execute(
+            """
+            SELECT max(finished_at) AS cutoff FROM watch_step
+            WHERE week < %s AND status = 'done' AND step IN ('poll', 'trials')
+            """,
+            (week,),
+        ).fetchone()
+    return row["cutoff"]
+
+
+def study_first_observed(url: str, study_ids: list[int]) -> dict[int, datetime]:
+    """When each study's first snapshot was stored."""
+    with _connect(url) as conn:
+        rows = conn.execute(
+            """
+            SELECT study_id, min(observed_at) AS first FROM source_snapshot
+            WHERE study_id = ANY(%s) GROUP BY study_id
+            """,
+            (study_ids,),
+        ).fetchall()
+    return {row["study_id"]: row["first"] for row in rows}
+
+
+def snapshot_observed(url: str, snapshot_ids: list[int]) -> dict[int, datetime]:
+    """When each snapshot (one distinct content of a source record) was first stored."""
+    with _connect(url) as conn:
+        rows = conn.execute(
+            "SELECT id, observed_at FROM source_snapshot WHERE id = ANY(%s)", (snapshot_ids,)
+        ).fetchall()
+    return {row["id"]: row["observed_at"] for row in rows}
+
+
+def org_observed(
+    url: str, keys: list[tuple[str, str]]
+) -> dict[tuple[str, str], tuple[datetime, datetime]]:
+    """(first, latest) storage time of the versions of each (source, external_id) page."""
+    if not keys:
+        return {}
+    sources, external_ids = (list(column) for column in zip(*keys, strict=True))
+    with _connect(url) as conn:
+        rows = conn.execute(
+            """
+            SELECT source, external_id, min(observed_at) AS first, max(observed_at) AS latest
+            FROM org_update
+            WHERE (source, external_id) IN (SELECT * FROM unnest(%s::text[], %s::text[]))
+            GROUP BY source, external_id
+            """,
+            (sources, external_ids),
+        ).fetchall()
+    return {(row["source"], row["external_id"]): (row["first"], row["latest"]) for row in rows}
+
+
 def tracked_trial_ids(url: str) -> list[str]:
     """ClinicalTrials.gov IDs of every trial in the knowledge base."""
     with _connect(url) as conn:
