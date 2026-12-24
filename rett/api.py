@@ -4,9 +4,10 @@ from xml.etree import ElementTree
 
 import httpx
 import psycopg
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Path, Query
 from pydantic import Field, HttpUrl, ValidationError
 
+from .agents import browse
 from .archive import configured_archive
 from .database import (
     database_url,
@@ -21,6 +22,7 @@ from .models import Record, SourceRecord, StudyExtraction
 from .sources import Sources
 
 app = FastAPI(title="Rett Research Assistant")
+RunId = Annotated[str, Path(pattern=r"^\d{8}T\d{6}Z-[0-9a-f]{6}$")]
 
 
 class SearchResponse(Record):
@@ -116,3 +118,46 @@ def search(
                 "Could not check for saved extractions. Try the search again."
             )
     return result
+
+
+class ReportResponse(Record):
+    markdown: str | None = Field(description="None until the run has written its report.")
+
+
+class GraphResponse(Record):
+    nodes: list[dict]
+    edges: list[list[str]] = Field(description="[citing, cited, provider] triples.")
+
+
+def _read_run(read, run_id: str):
+    try:
+        return read(run_id)
+    except FileNotFoundError:
+        raise HTTPException(404, f"No research run {run_id}.") from None
+    except browse.READ_ERRORS:
+        raise HTTPException(
+            500, f"Could not read the files of run {run_id}. They may be malformed."
+        ) from None
+
+
+@app.get("/api/runs", response_model=list[browse.RunSummary])
+def list_runs() -> list[browse.RunSummary]:
+    try:
+        return browse.list_runs()
+    except browse.READ_ERRORS:
+        raise HTTPException(500, "Could not read the research runs directory.") from None
+
+
+@app.get("/api/runs/{run_id}", response_model=browse.RunDetail)
+def get_run(run_id: RunId) -> browse.RunDetail:
+    return _read_run(browse.run_detail, run_id)
+
+
+@app.get("/api/runs/{run_id}/report", response_model=ReportResponse)
+def get_run_report(run_id: RunId) -> ReportResponse:
+    return ReportResponse(markdown=_read_run(browse.run_report, run_id))
+
+
+@app.get("/api/runs/{run_id}/graph", response_model=GraphResponse)
+def get_run_graph(run_id: RunId) -> GraphResponse:
+    return GraphResponse.model_validate(_read_run(browse.run_graph, run_id))

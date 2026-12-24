@@ -22,6 +22,7 @@ A LangChain Deep Agent (`deepagents` on LangGraph) that runs a multi-hop literat
 | `budget.py` | `BudgetLimits`, `BudgetGuard` (shared counters), `BudgetMiddleware` (model cost, hard stop) |
 | `saturation.py` | Wave metrics and sub-question coverage |
 | `report.py` | `check_report`, cleaning, rendering of references, searches, frontier, footer; `fallback_report` |
+| `browse.py` | Read side for the web app (`/api/runs`): run summaries and detail from the run files and `eval/results/`; never writes. Tolerates a JSONL line still being written |
 | `prompts.py` | System prompts; bump `PROMPT_VERSION` on any change |
 
 ## Agents and tools
@@ -34,7 +35,7 @@ A LangChain Deep Agent (`deepagents` on LangGraph) that runs a multi-hop literat
 | `critic` | orchestrator model (D2) | `search_literature`, `expand_citations`, `get_passages`, `record_evidence`, `ledger_read`, `record_check`, `plan_read` | `CritiqueReport` |
 | `cross-disease-analogist` (unless `--no-analogist`) | subagent | `search_literature`, `expand_citations`, `get_passages`, `record_evidence`, `plan_read` | `AnalogyReport` |
 
-- Sub-agents return their report through `response_format=ToolStrategy(<Report>)`, so it is schema-validated. `TaskGuard` then rejects reports that cite unknown entry, check or search IDs, writes each report to `notes/<agent>-<n>.md`, and collects seminal candidates.
+- Sub-agents return their report through `response_format=ToolStrategy(<Report>)`, so it is schema-validated. `TaskGuard` then rejects reports that cite unknown entry, check or search IDs, writes each report to `notes/<agent>-<n>.md`, and collects seminal candidates. Every `task` call is logged to `spawns.jsonl` (`SpawnLog`): sub-agent, task text, wave, start and end, status `accepted`, `rejected`, `refused` (before launch) or `failed`, its note and the IDs it cited.
 - The default general-purpose sub-agent and the `execute` tool are disabled through a harness profile registered for the model's provider. The built-in file tools may write only under `notes/` (`PERMISSIONS`).
 - Tools wrap existing code only: `Sources` (through the gateway and archive), `passages.py`, `verify.verify_quote`, `extraction.publication_status`. Do not add HTTP, parsing or SQL here. A tool failure raises `ToolException`, which the agent sees as an explicit error.
 - The orchestrator never sees passage text: only `get_passages` returns text, and only reading agents have it.
@@ -51,7 +52,8 @@ A LangChain Deep Agent (`deepagents` on LangGraph) that runs a multi-hop literat
 | `citation_graph.json` | search and expansion tools; frontier scores are deterministic |
 | `sources/*.json` | retrieved records and their passages (the text quotes are verified against) |
 | `state.json`, `budget.json` | wave counters, ID counters, saturation history, report state; budget snapshot |
-| `notes/`, `report.md`, `ingest_candidates.json` | `TaskGuard`; `finalize` |
+| `notes/`, `spawns.jsonl` | `TaskGuard` (runs before the launch log existed have no `spawns.jsonl`) |
+| `report.md`, `ingest_candidates.json` | `finalize` |
 
 Resume rebuilds the agent and sends the plan and the last wave metrics; it does not use a LangGraph checkpointer (the files are the state). Budget counters, including elapsed time, carry over from `budget.json`.
 

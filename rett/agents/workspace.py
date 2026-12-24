@@ -17,7 +17,7 @@ from pathlib import Path
 
 from ..database import ROOT
 from ..models import SourceRecord
-from .records import Check, LedgerEntry, Plan, SearchLog
+from .records import Check, LedgerEntry, Plan, SearchLog, SpawnLog
 
 RUNS = ROOT / "runs"
 RUN_ID = re.compile(r"^\d{8}T\d{6}Z-[0-9a-f]{6}$")
@@ -142,6 +142,10 @@ class Workspace:
 
     def searches(self) -> list[SearchLog]:
         return self.read_jsonl("searches.jsonl", SearchLog)
+
+    def spawns(self) -> list[SpawnLog]:
+        """Sub-agent launches in completion order (`spawns.jsonl`; absent in older runs)."""
+        return self.read_jsonl("spawns.jsonl", SpawnLog)
 
     # Retrieved records and their passages, so quotes verify against stored text.
     def save_source(self, identifier: str, record: SourceRecord | None, passages: list) -> None:

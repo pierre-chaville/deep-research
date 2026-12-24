@@ -36,6 +36,7 @@ from .records import (
     Plan,
     PlanRevision,
     ReadingReport,
+    SpawnLog,
     SubQuestion,
 )
 from .report import fallback_report
@@ -145,19 +146,45 @@ class TaskGuard(AgentMiddleware):
             return handler(request)
         ws = self.ctx.workspace
         state = ws.state()
+        subagent = call["args"].get("subagent_type", "unknown")
+        log = {
+            "subagent": subagent,
+            "description": str(call["args"].get("description", "")),
+            "wave": state["wave"],
+            "started_at": now(),
+        }
+
+        def refuse(reason: str) -> ToolMessage:
+            self.log(log | {"status": "refused", "reason": reason})
+            return self.reject(call, reason)
+
         if not ws.plan().sub_questions:
-            return self.reject(call, "Create the plan with plan_revise before dispatching.")
+            return refuse("Create the plan with plan_revise before dispatching.")
         if not state["plan_revised_since_wave_end"]:
-            return self.reject(
-                call, "A wave ended: call plan_revise with a reason before dispatching."
-            )
+            return refuse("A wave ended: call plan_revise with a reason before dispatching.")
         try:
             self.ctx.guard.spawn()
         except BudgetExhausted as error:
-            return self.reject(call, str(error))
-        result = handler(request)
+            return refuse(str(error))
+        try:
+            result = handler(request)
+        except Exception as error:
+            self.log(log | {"status": "failed", "reason": type(error).__name__})
+            raise
         message = result.update["messages"][-1] if isinstance(result, Command) else result
-        verdict = self.validate(call["args"].get("subagent_type", "unknown"), message.content)
+        verdict, note, report = self.validate(subagent, message.content)
+        self.log(
+            log
+            | {
+                "status": "accepted" if verdict is None else "rejected",
+                "reason": verdict,
+                "note": note,
+                **{
+                    key: [str(item) for item in report.get(key, [])]
+                    for key in ("entry_ids", "check_ids", "search_ids")
+                },
+            }
+        )
         if verdict is None:
             return result
         replaced = ToolMessage(verdict, tool_call_id=call["id"], status="error")
@@ -165,21 +192,27 @@ class TaskGuard(AgentMiddleware):
             return Command(update={**result.update, "messages": [replaced]})
         return replaced
 
+    def log(self, fields: dict) -> None:
+        self.ctx.workspace.append_jsonl(
+            "spawns.jsonl", SpawnLog.model_validate(fields | {"finished_at": now()})
+        )
+
     @staticmethod
     def reject(call, reason: str) -> ToolMessage:
         return ToolMessage(f"Error: {reason}", tool_call_id=call["id"], status="error")
 
-    def validate(self, subagent: str, content) -> str | None:
-        """None if the report is acceptable; otherwise the rejection sent to the orchestrator."""
+    def validate(self, subagent: str, content) -> tuple[str | None, str | None, dict]:
+        """(rejection or None, note file, report). The rejection is sent to the orchestrator."""
         ws = self.ctx.workspace
         try:
             report = json.loads(content if isinstance(content, str) else json.dumps(content))
         except ValueError:
             report = None
         if not isinstance(report, dict):
-            return (
+            reason = (
                 f"Rejected: {subagent} returned no structured report. It counts against the budget."
             )
+            return reason, None, {}
         entries = {entry.id for entry in ws.ledger()}
         checks = {check.id for check in ws.checks()}
         searches = {search.id for search in ws.searches()}
@@ -200,13 +233,15 @@ class TaskGuard(AgentMiddleware):
                 item["identifier"] for item in report.get("seminal_candidates", [])
             ]
             ws.save_state(state)
+            note = f"notes/{subagent}-{number}.md"
             ws.write_text(
-                f"notes/{subagent}-{number}.md",
+                note,
                 f"# {subagent} report {number}\n\n```json\n{json.dumps(report, indent=2, ensure_ascii=False)}\n```\n",
             )
         if problems:
-            return f"Rejected report from {subagent}: {'; '.join(problems)}. Do not use it."
-        return None
+            reason = f"Rejected report from {subagent}: {'; '.join(problems)}. Do not use it."
+            return reason, note, report
+        return None, note, report
 
 
 def build_agent(ctx: RunContext, orchestrator: RoleModel, subagent: RoleModel, analogist: bool):

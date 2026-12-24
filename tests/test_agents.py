@@ -458,6 +458,18 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(
             ws.read_json("budget.json")["spawns"], 2
         )  # the rejected task is not spawned
+        spawns = ws.spawns()  # every task call is logged, including the refused one
+        self.assertEqual(
+            [(s.subagent, s.status, s.wave, s.note) for s in spawns],
+            [
+                ("deep-reader", "accepted", 1, "notes/deep-reader-1.md"),
+                ("critic", "accepted", 1, "notes/critic-2.md"),
+                ("critic", "refused", 2, None),
+            ],
+        )
+        self.assertEqual((spawns[0].entry_ids, spawns[1].check_ids), (["E1"], ["C1"]))
+        self.assertIn("plan_revise", spawns[2].reason)
+        self.assertLessEqual(spawns[0].started_at, spawns[0].finished_at)
         self.assertIn("C1", ws.path("contradictions.md").read_text(encoding="utf-8"))
 
         # Replay evaluation of the same run: deterministic property checks.

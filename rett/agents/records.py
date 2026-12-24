@@ -122,6 +122,22 @@ class SearchLog(Record):
 
 
 # Tool inputs.
+class SpawnLog(Record):
+    """One `task` call: a sub-agent launch, or an attempt TaskGuard refused before launch."""
+
+    subagent: str
+    description: str  # the orchestrator's task text: model-written
+    wave: int
+    started_at: datetime
+    finished_at: datetime
+    status: Literal["accepted", "rejected", "refused", "failed"]
+    reason: str | None = None  # why it was rejected, refused or failed
+    note: str | None = None  # notes/<file> holding its report
+    entry_ids: list[EntryId] = Field(default_factory=list)
+    check_ids: list[str] = Field(default_factory=list)
+    search_ids: list[str] = Field(default_factory=list)
+
+
 class SearchInput(Record):
     query: str = Field(min_length=2, max_length=400)
     sources: list[Literal["pubmed", "europe-pmc", "trials", "ctis"]] = Field(
