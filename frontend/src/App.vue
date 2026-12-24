@@ -9,6 +9,7 @@ const darkMode = ref(document.documentElement.dataset.theme === 'dark')
 const links = [
   { to: '/', label: 'Literature search' },
   { to: '/kb', label: 'Knowledge base' },
+  { to: '/watch', label: 'Weekly watch' },
   { to: '/runs', label: 'Research runs' },
 ]
 

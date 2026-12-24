@@ -14,7 +14,7 @@ Python 3.13, FastAPI, Pydantic v2, httpx, and psycopg 3 against PostgreSQL with 
 | `http.py` | `HttpGateway`: the only outbound HTTP path for sources (spacing, retries) | Parse payloads or touch the database |
 | `sources/` | One module per connector (`pubmed.py`, `europepmc.py`, `trials.py`, `openalex.py`, `biorxiv.py`, `ctis.py`, `rsrt.py`, `irsf.py`; `html_text.py` turns untrusted HTML into text): a fetch function using the gateway plus a pure `parse_*` function. `Sources` in `__init__.py` is the facade callers use | Touch the database or FastAPI |
 | `database.py` | Connection settings, migrations, writes (`save_studies`), identifier reconciliation | Call external APIs |
-| `api.py` | HTTP routes, request validation, mapping failures to HTTP responses. `/api/runs` reads research runs through `agents/browse.py`; run IDs are validated by pattern before any file is read. `/api/kb/*` serves the knowledge base through `kb.py` (and trial history and watch weeks through `watch/store.py`); without a database it answers 503 | Contain parsing or SQL |
+| `api.py` | HTTP routes, request validation, mapping failures to HTTP responses. `/api/runs` reads research runs through `agents/browse.py`; run IDs are validated by pattern before any file is read. `/api/kb/*` serves the knowledge base through `kb.py` (and trial history and watch weeks through `watch/store.py`); without a database it answers 503. `/api/watch/*` serves the watch weeks and events through `watch/browse.py` | Contain parsing or SQL |
 | `migrate.py` | CLI wrapper around `database.migrate` | |
 | `extract.py` | `rett.extract` operator command over `pipeline.py` (also `python -m rett extract`) | Contain extraction logic |
 | `embeddings.py` | Module B job: embed stored passages (`evidence_passage` only) | Embed anything but public source text |
@@ -25,6 +25,7 @@ Python 3.13, FastAPI, Pydantic v2, httpx, and psycopg 3 against PostgreSQL with 
 | `watch/runner.py` | Module C: the weekly watch steps, their resume logic and budgets | Contain SQL, parsing or model calls (extraction and escalation are injected callables) |
 | `watch/trial_diff.py`, `watch/rules.py`, `watch/digest.py` | Trial normalization and typed diff; materiality rules and the finding comparison; digest rendering | Do I/O |
 | `watch/store.py` | SQL for watch steps, watermarks, `trial_version`, `trial_change`, `materiality_event` | Call external APIs |
+| `watch/browse.py` | Read side for the web app: week summaries and detail from the stored step results; reads the digest by week name from `weekly_reports/` | Write, or call a source |
 
 Keep this split when adding features. A new external source is a new module in `sources/`, exposed through a `Sources` method. Keep HTTP handling out of the connectors. If an application or service layer becomes necessary, for example for the research orchestrator or the watch job, add it as a separate module rather than growing `api.py`.
 

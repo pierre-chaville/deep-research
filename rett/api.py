@@ -35,10 +35,15 @@ from .models import (
     StudyExtraction,
 )
 from .sources import Sources
+from .watch import browse as watch_browse
 from .watch import store as watch_store
 
 app = FastAPI(title="Rett Research Assistant")
 RunId = Annotated[str, Path(pattern=r"^\d{8}T\d{6}Z-[0-9a-f]{6}$")]
+Week = Annotated[str, Path(pattern=r"^\d{4}-W\d{2}$")]
+EventStatus = Literal[
+    "pending", "escalated", "escalation_failed", "skipped_budget", "skipped_disabled"
+]
 
 
 class SearchResponse(Record):
@@ -419,3 +424,43 @@ def kb_study(study_id: Annotated[int, Path(ge=1)]) -> KbStudyResponse:
             "research_runs_error": runs_error,
         }
     )
+
+
+class WatchOverview(Record):
+    weeks: list[watch_browse.WeekSummary]
+    watermarks: dict[str, datetime] = Field(
+        description="Per source, the end of the last window it was polled through successfully."
+    )
+
+
+@app.get("/api/watch/weeks", response_model=WatchOverview)
+def watch_weeks() -> WatchOverview:
+    url = _kb_url()
+    try:
+        return WatchOverview(
+            weeks=watch_browse.list_weeks(url), watermarks=watch_store.watermarks(url)
+        )
+    except psycopg.Error as error:
+        raise _kb_error(error) from None
+
+
+@app.get("/api/watch/weeks/{week}", response_model=watch_browse.WeekDetail)
+def watch_week(week: Week) -> watch_browse.WeekDetail:
+    url = _kb_url()
+    try:
+        detail = watch_browse.week_detail(url, week)
+    except psycopg.Error as error:
+        raise _kb_error(error) from None
+    except OSError:
+        raise HTTPException(500, f"Could not read the digest of {week}.") from None
+    if detail is None:
+        raise HTTPException(404, f"No recorded watch run for {week}.")
+    return detail
+
+
+@app.get("/api/watch/events", response_model=list[dict[str, Any]])
+def watch_events(status: EventStatus | None = None) -> list[dict[str, Any]]:
+    try:
+        return watch_browse.list_events(_kb_url(), status)
+    except psycopg.Error as error:
+        raise _kb_error(error) from None

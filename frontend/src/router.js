@@ -23,6 +23,19 @@ const routes = [
     meta: { title: 'Study' },
   },
   {
+    path: '/watch',
+    name: 'watch',
+    component: () => import('./views/WatchView.vue'),
+    meta: { title: 'Weekly watch' },
+  },
+  {
+    path: '/watch/:week(\\d{4}-W\\d{2})',
+    name: 'watch-week',
+    component: () => import('./views/WatchWeekView.vue'),
+    props: true,
+    meta: { title: 'Watch week' },
+  },
+  {
     path: '/runs',
     name: 'runs',
     component: () => import('./views/RunsView.vue'),

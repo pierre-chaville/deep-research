@@ -417,3 +417,80 @@ def weeks_listing_study(url: str, study_id: int) -> list[dict]:
             """,
             (study_id,),
         ).fetchall()
+
+
+def week_runs(url: str, week: str | None = None, limit: int = 52) -> list[dict]:
+    """Recorded weeks, newest first (or the one `week`), each with all its steps."""
+    with _connect(url) as conn:
+        weeks = conn.execute(
+            """
+            SELECT week, started_at, finished_at, digest_path FROM watch_run
+            WHERE %(week)s::text IS NULL OR week = %(week)s
+            ORDER BY week DESC LIMIT %(limit)s
+            """,
+            {"week": week, "limit": limit},
+        ).fetchall()
+        steps = conn.execute(
+            """
+            SELECT week, step, status, finished_at, result, error FROM watch_step
+            WHERE week = ANY(%s) ORDER BY finished_at
+            """,
+            ([row["week"] for row in weeks],),
+        ).fetchall()
+    by_week = {row["week"]: row | {"steps": {}} for row in weeks}
+    for step in steps:
+        by_week[step.pop("week")]["steps"][step["step"]] = step
+    return list(by_week.values())
+
+
+def change_counts(url: str) -> dict[str, dict]:
+    """Per detection week: typed trial changes and the trials they concern."""
+    with _connect(url) as conn:
+        rows = conn.execute(
+            """
+            SELECT detected_week, count(*) AS changes, count(DISTINCT trial_id) AS trials
+            FROM trial_change GROUP BY detected_week
+            """
+        ).fetchall()
+    return {
+        row["detected_week"]: {"changes": row["changes"], "trials": row["trials"]} for row in rows
+    }
+
+
+def events(url: str, status: str | None = None, limit: int = 200) -> list[dict]:
+    """Stored materiality events, newest week first, optionally with one status."""
+    with _connect(url) as conn:
+        return conn.execute(
+            """
+            SELECT * FROM materiality_event
+            WHERE %(status)s::text IS NULL OR status = %(status)s
+            ORDER BY week DESC, id LIMIT %(limit)s
+            """,
+            {"status": status, "limit": limit},
+        ).fetchall()
+
+
+def study_ids_for(url: str, identifiers: list[str]) -> dict[str, int]:
+    """Knowledge-base study of each record identifier (NCT…, EU-CT:…, PMID:…, DOI:…)."""
+    schemes = {"PMID:": "pmid", "DOI:": "doi", "EU-CT:": "euct"}
+    keys = {}
+    for identifier in identifiers:
+        prefix = next((p for p in schemes if identifier.upper().startswith(p)), None)
+        if prefix:
+            keys[identifier] = (schemes[prefix], identifier[len(prefix) :].lower())
+        elif identifier.upper().startswith("NCT"):
+            keys[identifier] = ("nct", identifier.lower())
+    if not keys:
+        return {}
+    pairs = list(keys.values())
+    with _connect(url) as conn:
+        rows = conn.execute(
+            """
+            SELECT scheme, identifier, min(study_id) AS study_id FROM study_identifier
+            WHERE (scheme, identifier) IN (SELECT * FROM unnest(%s::text[], %s::text[]))
+            GROUP BY scheme, identifier
+            """,
+            ([scheme for scheme, _ in pairs], [value for _, value in pairs]),
+        ).fetchall()
+    found = {(row["scheme"], row["identifier"]): row["study_id"] for row in rows}
+    return {identifier: found[key] for identifier, key in keys.items() if key in found}

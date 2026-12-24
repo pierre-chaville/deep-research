@@ -136,7 +136,7 @@ $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday -At 7am
 Register-ScheduledTask -TaskName "Rett weekly watch" -Action $action -Trigger $trigger -Description "python -m rett watch run"
 ```
 
-The task runs as your user and reads `.env` from the repository. Check results with `python -m rett watch status`. A run that fails part-way can be rerun for the same week with `--week`. With cron, the equivalent line is `0 7 * * 1 cd /path/to/deep-research && .venv/bin/python -m rett watch run`.
+The task runs as your user and reads `.env` from the repository. Check results with `python -m rett watch status`, or open **Weekly watch** in the web app: a timeline of weeks with source health, and per week what was searched, the new records by evidence class, registry changes, extractions, rule matches with their research runs, and the digest. A run that fails part-way can be rerun for the same week with `--week`. With cron, the equivalent line is `0 7 * * 1 cd /path/to/deep-research && .venv/bin/python -m rett watch run`.
 
 ## Verify
 

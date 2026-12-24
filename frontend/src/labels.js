@@ -87,3 +87,32 @@ export function vocabularyLabel(dimension, value) {
   if (dimension === 'evidence_basis') return basisLabels[value] ?? humanize(value)
   return humanize(value)
 }
+
+// Weekly watch (rett/watch/): week, source and materiality event statuses.
+export const weekStatusLabels = {
+  finished: 'Finished',
+  failed: 'A step failed',
+  unfinished: 'Not finished',
+}
+
+export const sourceStatusLabels = {
+  ok: 'ok',
+  failed: 'failed',
+  skipped: 'skipped',
+  'not run': 'not run',
+}
+
+export const eventStatusLabels = {
+  pending: 'Pending',
+  escalated: 'Escalated to a research run',
+  escalation_failed: 'Research run ended without an accepted report',
+  skipped_budget: 'Not escalated: weekly budget reached',
+  skipped_disabled: 'Not escalated: escalation disabled',
+}
+
+export const relationLabels = {
+  challenges: 'Challenges (contradiction candidate)',
+  reinforces: 'Reinforces',
+  extends: 'Extends (no stored finding with the same key)',
+  related: 'Related (significance not stated on one side, so not comparable)',
+}

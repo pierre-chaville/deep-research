@@ -50,32 +50,17 @@ def _shift_headings(markdown: str, levels: int = 2) -> str:
     )
 
 
-def render(week, results, config, now, dry_run, reports) -> str:
+def listing(results: dict) -> dict:
+    """What the week lists, shared by the digest and the web app (`browse.py`).
+
+    new_records: new publications, preprints and registry records (not on a registry's first
+    poll); first_registry: registry label -> records stored by its first poll; org_items:
+    new or changed organization pages; failed_sources: labels of the sources that failed.
+    """
     from .runner import SOURCE_LABELS  # local import: runner imports this module
 
     polls = results["poll"]["polls"]
     trials = results["trials"]
-    extract = results["extract"]
-    relations = results["compare"]["relations"]
-    events = results["escalate"]["events"]
-    lines = [f"# Rett syndrome weekly watch: {week}", ""]
-    if dry_run:
-        lines += [
-            (
-                "> **Dry run.** No model calls were made, no step was recorded and no watermark "
-                "moved. Retrieved records were saved to the knowledge base."
-            ),
-            "",
-        ]
-    lines += [
-        (
-            f"Generated {now:%Y-%m-%d %H:%M UTC}. This digest lists what the watch retrieved and "
-            "what it detected from structured fields. It is research monitoring, not clinical "
-            "advice. Sections written by a model are labelled as such."
-        ),
-        "",
-    ]
-
     windows = results["windows"]["windows"]
     # CTIS and ClinicalTrials.gov are not date-windowed: on their first poll every record is
     # stored for the first time, which is not the same as new this week.
@@ -104,6 +89,40 @@ def render(week, results, config, now, dry_run, reports) -> str:
     failed_sources = [
         SOURCE_LABELS[name] for name, poll in polls.items() if poll["status"] != "ok"
     ] + (["ClinicalTrials.gov"] if trials["status"] == "failed" else [])
+    return {
+        "new_records": new_records,
+        "first_registry": first_registry,
+        "org_items": org_items,
+        "failed_sources": failed_sources,
+    }
+
+
+def render(week, results, config, now, dry_run, reports) -> str:
+    trials = results["trials"]
+    extract = results["extract"]
+    relations = results["compare"]["relations"]
+    events = results["escalate"]["events"]
+    lines = [f"# Rett syndrome weekly watch: {week}", ""]
+    if dry_run:
+        lines += [
+            (
+                "> **Dry run.** No model calls were made, no step was recorded and no watermark "
+                "moved. Retrieved records were saved to the knowledge base."
+            ),
+            "",
+        ]
+    lines += [
+        (
+            f"Generated {now:%Y-%m-%d %H:%M UTC}. This digest lists what the watch retrieved and "
+            "what it detected from structured fields. It is research monitoring, not clinical "
+            "advice. Sections written by a model are labelled as such."
+        ),
+        "",
+    ]
+
+    listed = listing(results)
+    new_records, first_registry = listed["new_records"], listed["first_registry"]
+    org_items, failed_sources = listed["org_items"], listed["failed_sources"]
     lines += [
         "## Summary",
         "",

@@ -49,13 +49,16 @@ Views: `/kb` (search and scope), `/kb/compare` (matrix) and `/kb/studies/{id}` (
 - Scope panel: counts by evidence class, extracted, quarantined and not extracted, labelled as covering stored records only.
 - Endpoints: `/api/kb/vocabularies`, `/api/kb/search`, `/api/kb/studies/{id}`, `/api/kb/compare`, `/api/kb/compare.csv`, `/api/kb/stats`.
 
-## Phase 3: weekly watch
+## Phase 3: weekly watch (done)
+
+Views: `/watch` (week timeline, source health, rule matches across weeks) and `/watch/{week}` (coverage, new records by class, registry changes, extraction, relations, rule matches and escalations, watermarks, digest). A trial's version history is on its study page (phase 2), so there is no separate trial endpoint; source health is part of `/api/watch/weeks`.
+
 
 - Week timeline: per ISO week, new records by evidence class, trial changes, materiality events and escalations; weeks with failed sources flagged.
 - Week page from the stored step results, linking to study pages and to escalation runs.
 - Trial history: for one NCT ID, its versions on a timeline with each typed change, its registry field and old and new values.
 - Materiality events across weeks with status and the linked run; source health (watermarks, failures per week).
-- Endpoints: `/api/watch/weeks`, `/api/watch/weeks/{week}`, `/api/watch/trials/{nct}`, `/api/watch/events`.
+- Endpoints: `/api/watch/weeks` (with watermarks), `/api/watch/weeks/{week}`, `/api/watch/events`.
 
 ## Phase 4: evaluation
 
