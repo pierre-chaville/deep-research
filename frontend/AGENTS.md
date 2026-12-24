@@ -1,6 +1,17 @@
 # Frontend (`frontend/`)
 
-Vue 3 with Vite 7, plain JavaScript (no TypeScript), Tailwind CSS v4 through `@tailwindcss/vite`, and Headless UI for Vue. The whole UI is currently `src/App.vue`. There is no router, no store and no frontend test framework.
+Vue 3 with Vite 7, plain JavaScript (no TypeScript), Tailwind CSS v4 through `@tailwindcss/vite`, Headless UI for Vue, Vue Router, markdown-it (reports) and Cytoscape.js (citation graph). There is no store and no frontend test framework. The plan for the remaining views is in [FRONTEND_PLAN.md](../FRONTEND_PLAN.md).
+
+## Layout
+
+| Path | Holds |
+| --- | --- |
+| `src/App.vue`, `src/router.js` | Shell (navigation, theme) and routes; views are lazy-loaded |
+| `src/api.js` | `getJson`: the one fetch helper (relative `/api` URLs, `detail` messages) |
+| `src/labels.js` | Display labels for the backend vocabularies, identifier links, date and cost formatting |
+| `src/views/` | One component per route: `SearchView`, `RunsView`, `RunView` |
+| `src/components/ui/` | Shared pieces: `AsyncState`, `Badge`, `EvidenceBadges`, `IdentifierLink`, `ModelText`, `QuoteBlock`, `NotReported`, `MeterBar`, `MarkdownView` |
+| `src/components/runs/` | The research-run tabs (overview, plan, rounds, sub-agents, evidence, critic checks, searches, citations, report) |
 
 ## Commands
 
@@ -14,7 +25,8 @@ Because nothing tests behavior automatically, check UI changes by hand in the de
 ## Conventions
 
 - Use single-file components with `<script setup>` and the Composition API (`ref`, `computed`). Keep JavaScript unless the task is to migrate to TypeScript.
-- When `App.vue` grows a distinct section (results list, study card, evidence panel), extract it into `src/components/`. Add a router or store only when several views actually need shared state.
+- Put a new page in `src/views/` with a route in `router.js`, and reuse `components/ui/` before writing a new widget. Add a store only when several views actually need shared state.
+- Call the API through `getJson` from `src/api.js`.
 - Call the API with relative `/api/...` URLs via `fetch`, never hard-coded hosts. Handle errors like `search()`: check `response.ok`, show `detail` when it is a string, and fall back to a generic message.
 - Every async action has visible loading, error and empty states, and guards against double submission (`if (loading.value) return`).
 - Field names follow the backend's snake_case JSON (`unavailable_sources`, `trial_id`). Do not rename them on the client.
@@ -38,6 +50,7 @@ Because nothing tests behavior automatically, check UI changes by hand in the de
 - Always surface `unavailable_sources`. Results from a partial search must never look complete.
 - Label evidence type: peer-reviewed paper, review, preprint or registry record; human, animal or cell-based.
 - Display `null` fields as "Not reported" and never infer a value. This matters most for `adult_relevance`.
-- Visually separate quoted source evidence from generated interpretation or hypotheses, and show uncertainty, limitations and conflicting findings when the API provides them.
+- Visually separate quoted source evidence from generated interpretation or hypotheses, and show uncertainty, limitations and conflicting findings when the API provides them. Use `QuoteBlock` for verified excerpts and `ModelText` for anything a model wrote (summaries, rationales, hypotheses, task descriptions, reports).
+- Render untrusted Markdown only through `MarkdownView` (markdown-it with `html: false`). Never use `v-html` on other content.
 - Do not word UI text as clinical advice or present unreplicated findings as established.
-- For long-running research runs (planned), show progress, sources searched, and gaps or failures. Let the user reconnect rather than holding one long request open.
+- For long-running research runs, show progress, sources searched, and gaps or failures. Let the user reconnect rather than holding one long request open: `RunView` re-reads the run every 5 s while it is active.

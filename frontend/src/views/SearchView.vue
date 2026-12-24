@@ -1,7 +1,8 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { Disclosure, DisclosureButton, DisclosurePanel } from '@headlessui/vue'
-import StudyExtraction from './components/StudyExtraction.vue'
+import { getJson } from '../api.js'
+import StudyExtraction from '../components/StudyExtraction.vue'
 
 const example = 'Rett syndrome AND (communication OR eye gaze) AND adult'
 const query = ref('')
@@ -9,19 +10,7 @@ const source = ref('all')
 const results = ref(null)
 const error = ref('')
 const loading = ref(false)
-const darkMode = ref(document.documentElement.dataset.theme === 'dark')
 const extractionUrls = computed(() => new Set(results.value?.extraction_urls ?? []))
-
-function toggleTheme() {
-  darkMode.value = !darkMode.value
-  const theme = darkMode.value ? 'dark' : 'light'
-  document.documentElement.dataset.theme = theme
-  try {
-    localStorage.setItem('rett-theme', theme)
-  } catch {
-    // Keep the theme active for this page when storage is unavailable.
-  }
-}
 
 async function search() {
   if (loading.value || query.value.trim().length < 2) return
@@ -30,10 +19,7 @@ async function search() {
   error.value = ''
   try {
     const params = new URLSearchParams({ q: query.value.trim(), source: source.value })
-    const response = await fetch('/api/literature?' + params)
-    const data = await response.json()
-    if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Search failed.')
-    results.value = data
+    results.value = await getJson('/api/literature?' + params, 'Search failed.')
   } catch (failure) {
     error.value = failure.message
   } finally {
@@ -43,16 +29,6 @@ async function search() {
 </script>
 
 <template>
-  <header class="border-b border-emerald-950/15 dark:border-emerald-100/20">
-    <div class="mx-auto flex max-w-5xl items-center justify-between gap-4 px-6 py-4">
-      <span class="font-semibold">Rett Research Assistant</span>
-      <button type="button"
-        class="shrink-0 rounded-lg border border-emerald-950/25 px-3 py-2 text-sm font-semibold hover:bg-emerald-950/5 dark:border-emerald-100/30 dark:hover:bg-emerald-100/10"
-        @click="toggleTheme">
-        {{ darkMode ? 'Light theme' : 'Dark theme' }}
-      </button>
-    </div>
-  </header>
   <main class="mx-auto max-w-5xl px-6 py-12 sm:py-18">
     <h1 class="font-serif text-5xl tracking-tight sm:text-6xl">Literature search</h1>
     <p class="mt-4 max-w-xl text-lg text-emerald-950/75 dark:text-emerald-100/80">Find Rett syndrome publications and trial records, then open the original sources.</p>

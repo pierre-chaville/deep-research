@@ -13,3 +13,24 @@
   body { @apply bg-[#f7f6f0] text-[#21372e] antialiased dark:bg-[#101a16] dark:text-[#e5f1e9]; }
   :focus-visible { @apply outline-2 outline-offset-4 outline-emerald-700 dark:outline-emerald-300; }
 }
+
+/* Rendered Markdown (reports). Scoped to .markdown so it never styles the app itself. */
+@layer components {
+  .markdown { @apply leading-7; }
+  .markdown h1 { @apply mt-2 font-serif text-3xl; }
+  .markdown h2 { @apply mt-8 font-serif text-2xl; }
+  .markdown h3 { @apply mt-6 text-lg font-semibold; }
+  .markdown h4 { @apply mt-4 font-semibold; }
+  .markdown p, .markdown ul, .markdown ol, .markdown table, .markdown pre, .markdown blockquote { @apply mt-3; }
+  .markdown ul { @apply list-disc pl-6; }
+  .markdown ol { @apply list-decimal pl-6; }
+  .markdown li + li { @apply mt-1; }
+  .markdown a { @apply underline underline-offset-4; }
+  .markdown code { @apply rounded bg-emerald-950/5 px-1 font-mono text-sm dark:bg-emerald-100/10; }
+  .markdown pre { @apply overflow-x-auto rounded-lg bg-emerald-950/5 p-3 dark:bg-emerald-100/10; }
+  .markdown pre code { @apply bg-transparent p-0; }
+  .markdown blockquote { @apply border-l-4 border-emerald-950/20 pl-4 dark:border-emerald-100/25; }
+  .markdown table { @apply block overflow-x-auto text-sm; }
+  .markdown th, .markdown td { @apply border border-emerald-950/15 px-2 py-1 text-left align-top dark:border-emerald-100/20; }
+  .markdown .cite { @apply rounded px-0.5 font-mono text-sm font-semibold text-emerald-800 underline underline-offset-4 hover:bg-emerald-950/5 dark:text-emerald-300 dark:hover:bg-emerald-100/10; }
+}

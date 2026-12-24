@@ -95,6 +95,8 @@ The research agent (Module A) decomposes a question into sub-questions, dispatch
 - Budgets are hard ceilings (cost, wall clock, API calls, citation depth, sub-agent dispatches). The run stops at 110 % of the cost or time budget at the latest.
 - `eval score` checks a run against a scenario's properties (citation traceability, quote re-verification, fabrication rate 0, coverage, cost) without an LLM judge.
 
+To follow a run in the browser, open **Research runs** in the web app (`npm run dev`, with the API running): it shows the plan and its revisions, each round, the sub-agents launched and their reports, the evidence ledger, the critic's checks, every search, the citation graph and the report. A run in progress refreshes every 5 seconds.
+
 ## Run the weekly watch
 
 The weekly watch (Module C) polls each source for the window since its last successful poll, with a 14-day overlap to catch late indexing. It runs these steps:
