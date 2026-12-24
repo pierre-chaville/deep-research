@@ -1,0 +1,13 @@
+# USD per million tokens. Used only when OpenRouter does not report a call's cost.
+# Prices as listed by OpenRouter on 2026-12-23; update them here, not in code.
+
+["openai/gpt-6.2-sol"]
+input = 2.0
+output = 10.0
+
+["openai/gpt-6-luna"]
+input = 0.10
+output = 0.50
+
+["google/gemini-embedding-001"]
+input = 0.15

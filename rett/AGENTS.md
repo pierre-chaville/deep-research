@@ -6,12 +6,27 @@ Python 3.13, FastAPI, Pydantic v2, httpx, and psycopg 3 against PostgreSQL with 
 
 | Module | Owns | Must not |
 | --- | --- | --- |
-| `models.py` | Pydantic schemas (`Record`, `Study`, `Population`, `Finding`, `Evidence`) | Do I/O |
+| `models.py` | Pydantic schemas (`Record`, `SourceRecord`, `StudyExtraction`, `Population`, `Finding`, `Evidence`, `FieldEvidence`) and the closed vocabularies | Do I/O |
+| `verify.py` | Quote verification (exact, then normalized) with offsets into the original text | Do I/O |
+| `llm.py` | `OpenRouter`: structured chat completions and embeddings through `HttpGateway`; usage and cost | Parse source payloads or touch the database |
+| `extraction.py` | Module B: draft schema, prompt, repair loop, `ground` (code builds `StudyExtraction` from verified quotes) | Do HTTP itself or touch the database |
+| `pipeline.py` | Module B jobs: gather passages, skip unchanged input, extract, store the run | Contain SQL or parsing |
 | `http.py` | `HttpGateway`: the only outbound HTTP path for sources (spacing, retries) | Parse payloads or touch the database |
 | `sources/` | One module per connector (`pubmed.py`, `europepmc.py`, `trials.py`, `openalex.py`, `biorxiv.py`, `ctis.py`, `rsrt.py`, `irsf.py`; `html_text.py` turns untrusted HTML into text): a fetch function using the gateway plus a pure `parse_*` function. `Sources` in `__init__.py` is the facade callers use | Touch the database or FastAPI |
 | `database.py` | Connection settings, migrations, writes (`save_studies`), identifier reconciliation | Call external APIs |
-| `api.py` | HTTP routes, request validation, mapping failures to HTTP responses | Contain parsing or SQL |
+| `api.py` | HTTP routes, request validation, mapping failures to HTTP responses. `/api/runs` reads research runs through `agents/browse.py`; run IDs are validated by pattern before any file is read. `/api/kb/*` serves the knowledge base through `kb.py` (and trial history and watch weeks through `watch/store.py`); without a database it answers 503. `/api/watch/*` serves the watch weeks and events through `watch/browse.py`. `/api/eval` serves scenarios and saved scores through `evaluation.py`. `/api/launch/*` starts and stops jobs through `jobs.py`, behind `local_request` (this computer, `X-Rett-Request` header) and `RETT_WEB_LAUNCH` | Contain parsing or SQL |
 | `migrate.py` | CLI wrapper around `database.migrate` | |
+| `extract.py` | `rett.extract` operator command over `pipeline.py` (also `python -m rett extract`) | Contain extraction logic |
+| `embeddings.py` | Module B job: embed stored passages (`evidence_passage` only) | Embed anything but public source text |
+| `kb.py` | Read side: hybrid search (SQL filters + full-text + vector, fused by reciprocal rank) and comparison matrices over `current_extraction`, plus the scope counts (`stats`) and the study page (`study_page`) the web app reads | Write to the database |
+| `cli.py`, `__main__.py` | `python -m rett migrate / ingest / extract / embed / kb query / kb compare / research / eval` | Contain business logic |
+| `agents/` | Module A research agent; see [agents/AGENTS.md](agents/AGENTS.md) | Reimplement HTTP, parsing or SQL |
+| `evaluation.py` | Deterministic scoring of research runs against `eval/scenarios/*.toml`; each score records its thresholds and the failing entries and markers. Also reads scenarios and saved scores for the web app | Use an LLM to decide pass or fail |
+| `watch/runner.py` | Module C: the weekly watch steps, their resume logic and budgets | Contain SQL, parsing or model calls (extraction and escalation are injected callables) |
+| `watch/trial_diff.py`, `watch/rules.py`, `watch/digest.py` | Trial normalization and typed diff; materiality rules and the finding comparison; digest rendering | Do I/O |
+| `watch/store.py` | SQL for watch steps, watermarks, `trial_version`, `trial_change`, `materiality_event` | Call external APIs |
+| `jobs.py` | Background jobs started from the web app: spending ceilings, the `python -m rett` launcher, the job this API started (only it can be stopped) | Run agent or watch code in the API process |
+| `watch/browse.py` | Read side for the web app: week summaries and detail from the stored step results; reads the digest by week name from `weekly_reports/` | Write, or call a source |
 
 Keep this split when adding features. A new external source is a new module in `sources/`, exposed through a `Sources` method. Keep HTTP handling out of the connectors. If an application or service layer becomes necessary, for example for the research orchestrator or the watch job, add it as a separate module rather than growing `api.py`.
 
@@ -19,9 +34,12 @@ Keep this split when adding features. A new external source is a new module in `
 
 - Every model subclasses `Record` (`extra="forbid"`, `strict=True`). Do not relax either setting; send ambiguous input through an explicit conversion instead.
 - Optional fields default to `None`. Never use placeholder strings or invented defaults.
-- `Study` requires at least one of `pmid`, `doi` or `trial_id`. Connectors skip records that have none, as `europe_pmc` does, rather than inventing one.
-- `Evidence.identifier` follows the `PMID:`, `DOI:`, `NCT########` or `EU-CT:` pattern. `Evidence.verify(source_text)` must pass before a quote is treated as evidence.
-- `Study.source` is a closed `Literal`. Adding a source means extending it.
+- `SourceRecord` holds only what a connector retrieved (identifiers, title, abstract, registry type, phase and structured population fields). Extracted data lives in `StudyExtraction`. Load stored snapshot payloads with `SourceRecord.from_payload`, which accepts payloads saved before the split.
+- `StudyExtraction` vocabularies (`StudyDesign`, `EvidenceBasis`, `PublicationStatus`, `AgeGroup`, `Modality`, `EndpointDomain`) are closed `Literal`s. A value is set only from a verified quote or a structured source field. `FieldEvidence.basis` keeps retrieval and interpretation apart: `quoted` (the value is the source text), `classified` (a model label for a verified quote), `structured` (a source field). `publication_status` is derived from the source alone; PubMed indexing does not prove peer review, so it says `journal_article`.
+- Empty extraction fields mean "not found in `examined_sections`", never "not reported by the study". Say so in UI and reports.
+- `SourceRecord` requires at least one of `pmid`, `doi` or `trial_id`. Connectors skip records that have none, as `europe_pmc` does, rather than inventing one.
+- `Evidence.identifier` follows the `PMID:`, `DOI:`, `NCT########` or `EU-CT:` pattern. `Evidence.verify(source_text)` (which calls `verify.verify_quote`) must pass before a quote is treated as evidence. Store the matched slice of the source text, not the model's rendering of it.
+- `SourceRecord.source` is a closed `Literal`. Adding a source means extending it.
 
 ## External sources
 
@@ -43,6 +61,12 @@ Keep this split when adding features. A new external source is a new module in `
 - Writes that reconcile study IDs, and migrations, take `pg_advisory_xact_lock(WRITE_LOCK)` inside the transaction. New writers that touch `study` or `study_identifier` must take the same lock.
 - Writes are idempotent. Snapshots deduplicate on `(source, external_id, content_hash)`, and identifiers are lowercased in `study_identifiers`. Preserve both properties.
 - Identifier schemes in `study_identifier` are `pmid`, `doi`, `nct` and `euct` (`trial_scheme`). Snapshots store the source's native ID in `external_id` (`external_id()`).
+- Module B tables (migration 006): `extraction_run` (one row per attempt, `accepted` or `quarantined`, with schema and prompt versions, requested and reported model, input hash, `passage_ids`, tokens, cost and the `StudyExtraction` JSON in `result`), typed copies for queries (`extracted_study`, `extracted_intervention`, `extracted_mechanism`, `extracted_finding`, `field_evidence`) and `extraction_quarantine`. `save_extraction_run` writes all of them in one transaction. The `current_extraction` view is the latest accepted run per study; read through it. The legacy `study_extraction` table (schema version 1) is no longer written.
+- `passage_embedding` keeps an untyped `vector` column with `model`, `dimensions` and `input_sha256`. Each embedding model gets a partial HNSW expression index at its dimension (migration 007: `google/gemini-embedding-001`, 1536, cosine). Queries must cast with the same expression (`embedding::vector(1536)`) and filter on `model`, as `kb.query` does. Vectors are passed as pgvector text literals (`vector_literal`); there is no pgvector Python adapter.
+- `kb.py` reports scope with its results: counts cover ingested and extracted records only. Keep the "empty is not absence" wording in any new output.
+- `evidence_passage` rows are unique on `(snapshot_id, locator, text_sha256)` and carry `url`, `section` and `quantitative`; write them with `_save_passage`.
+- Bump `extraction.SCHEMA_VERSION` when `StudyExtraction` or the draft schema changes, and `PROMPT_VERSION` when the prompt changes. `snapshots_to_extract` then lists the stale studies.
+- Module C tables (migration 008): `watch_run`, `watch_step` (one row per week and step, with its JSON result), `watch_watermark`, `trial_version` (normalized tracked fields, unique on trial and content hash, `last_observed_at` updated on every observation), `trial_change` (typed change with field locator and both version IDs, keyed to `detected_week`) and `materiality_event`. `save_studies` returns a `SavedRecord` per input (study and snapshot IDs, and whether either is new); `save_org_updates` returns `new`, `changed` or `unchanged` per page.
 - `raw_response` indexes the archived bodies (`save_raw_responses`); the bodies stay on disk. `citation_edge` stores edges keyed by `WorkRef.key()`, so cited works need not be saved studies; resolve them by joining `study_identifier`. The legacy `citation` table is unused by new code.
 - The API saves every discovered record, including duplicates across sources. Deduplication is for display only (see `test_api_persists_each_source_record_before_display_deduplication`).
 - **Migrations** are numbered SQL files in `migrations/`: `NNN_<snake_case_name>.sql`, three digits, the next unused number, applied in numeric order.
@@ -58,9 +82,20 @@ Keep this split when adding features. A new external source is a new module in `
 - For each new connector, cover the parsing contract with a fixture, a failure that lands in `unavailable_sources`, and missing fields that stay `None`.
 - Benchmark questions from the project brief (adult communication, mouse-to-trial gaps, and others) make good scenario names. Keep their fixtures synthetic.
 
+## Weekly watch (Module C)
+
+- `python -m rett watch run [--week] [--dry-run] [--no-escalation] [--no-extract]` runs `watch.runner.run_week`: windows, poll, trials, extract, compare, materiality, escalate, digest, watermarks. Each step returns JSON stored in `watch_step`. A rerun of the week skips finished steps and reads their stored results, so a step must not rely on in-memory state from an earlier one. Keep steps idempotent.
+- Watermarks advance only for sources whose poll succeeded, and never backwards. Windows are fixed in the `windows` step, so a resumed week uses the same windows.
+- "New" and "updated" are judged from storage times (`source_snapshot.observed_at`, `org_update.observed_at`) against `windows.new_after`: when an earlier week last finished its poll or trials step. They do not depend on whether this call inserted the row, so records saved by a dry run, an interrupted attempt or a web-app search still count as new. A `new_trial` fact also requires the trial to be new to the knowledge base, not only to `trial_version`. A study found by several literature sources in one week is listed and extracted once, under the first source in `config/watch.toml`. `relate` never compares a study with its own findings.
+- The first week a trial is seen has nothing to compare: `trials.baseline` is true when no trial was observed before the week, and the `first_in_human` rule is not applied then.
+- Materiality rules are declarative (`config/materiality.toml`) over deterministic facts. Template values that are missing render as "not stated". Significance classes come only from the reported significance text (`rules.significance_class`); a `challenges` relation is a contradiction candidate, never a confirmed conflict.
+- Model calls happen only through `Watch.extractor` (Module B) and `Watch.escalator` (Module A with a seeded plan, `orchestrator.start(..., seed_sub_questions=...)`). Both are `None` when disabled, and the digest lists what was skipped and why.
+- The digest keeps journal records, preprints, registry records and organization updates in separate sections, labels escalation reports as model-written, and always ends with a Coverage table.
+- Tests: `tests/test_watch.py` (diff, rules, connectors, digest; the two-week replay over `httpx.MockTransport`, resume after a failed step, dry run and escalation budget against the throw-away schema).
+
 ## Extraction and planned agent code
 
-The explicit `rett.extract` operator command coordinates OpenRouter extraction from saved public records. `passages.py` parses the inputs, `extraction.py` validates the structured response and grounds the excerpts, and `database.py` stores the extraction run. Agent orchestration will use **LangChain Deep Agents** (the `deepagents` package, built on LangGraph). When you add agent code:
+The explicit `rett.extract` operator command coordinates OpenRouter extraction from saved public records. `passages.py` parses the inputs, `pipeline.py` gathers them and skips unchanged input, `extraction.py` validates the structured response, runs up to `MAX_REPAIRS` repair turns and grounds the excerpts, and `database.py` stores the run. LLM calls go through `llm.OpenRouter` and therefore the gateway and archive; never call the provider with a bare client. A run is quarantined only when the output never validates or the model stops early; provider HTTP errors propagate and store nothing. Model prices for cost fallback live in `config/models.toml`. Agent orchestration will use **LangChain Deep Agents** (the `deepagents` package, built on LangGraph). When you add agent code:
 
 - Put it in its own package, `rett/agents/`, and create `rett/agents/AGENTS.md` in the same change. Describe the entry points, subagents, tools, state and persistence, budgets and evaluation as they are actually implemented.
 - Check the current `deepagents` and LangGraph APIs in their official documentation before writing code. Do not rely on remembered signatures. Pin both in `requirements.txt` with bounded ranges.

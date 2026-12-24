@@ -8,7 +8,7 @@ import re
 from datetime import date
 
 from ..http import HttpGateway
-from ..models import Study
+from ..models import SourceRecord
 
 BIORXIV = "https://api.biorxiv.org"
 SERVERS = {"biorxiv": "bioRxiv", "medrxiv": "medRxiv"}
@@ -22,7 +22,7 @@ def preprints(
     end: date,
     server: str = "biorxiv",
     max_pages: int = MAX_PAGES,
-) -> list[Study]:
+) -> list[SourceRecord]:
     if server not in SERVERS:
         raise ValueError(f"Expected one of {', '.join(SERVERS)}")
     if start > end:
@@ -45,9 +45,9 @@ def preprints(
     )
 
 
-def parse_rows(rows: list[dict], server: str) -> list[Study]:
+def parse_rows(rows: list[dict], server: str) -> list[SourceRecord]:
     return [
-        Study(
+        SourceRecord(
             title=row["title"],
             source=SERVERS[server],
             doi=row["doi"],

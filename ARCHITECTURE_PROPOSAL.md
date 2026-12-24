@@ -81,7 +81,7 @@ PostgreSQL with pgvector stays. The raw archive lives on disk and is indexed in 
 | Raw archive | `raw_response(id, source, request_key, url, status, fetched_at, body_sha256, body_path, bytes)` | Bodies stored gzipped in `data/raw/ab/abcdef….gz`. `request_key` = sha256 of method + URL + sorted params with secrets stripped. This is both the HTTP cache and the replay source. *(D4: disk or `bytea`.)* |
 | Identity | `study`, `study_identifier` (existing); schemes extended to `pmid, pmcid, doi, nct, euct, biorxiv_doi, openalex` | bioRxiv versions are kept as `doi` + `version` on the snapshot, not as separate studies |
 | Source records | `source_snapshot` (+ `raw_response_id`, `external_id` corrected to the native ID, `kind`: `publication / preprint / registry / org_update`) | The normalized payload is derived from the raw response and can be re-derived after a parser fix |
-| Text | `evidence_passage` (+ `text_sha256`, `section`, `char_start/char_end`), `passage_embedding` (+ HNSW index) | One passage per abstract, OA section, table or registry field. Embeddings: `google/gemini-embedding-001` through OpenRouter (D3). Its default output is 3072 dimensions, above pgvector's 2000-dimension HNSW limit for `vector`, so store `halfvec(3072)` (indexable up to 4000) unless OpenRouter forwards a `dimensions` parameter, in which case 1536 as `vector` is enough. Verify in increment 2. |
+| Text | `evidence_passage` (+ `text_sha256`, `section`, `char_start/char_end`), `passage_embedding` (+ HNSW index) | One passage per abstract, OA section, table or registry field. Embeddings: `google/gemini-embedding-001` through OpenRouter (D3). Its default output is 3072 dimensions, above pgvector's 2000-dimension HNSW limit for `vector`, OpenRouter forwards a `dimensions` parameter (checked 2026-12-23), so vectors are stored at 1536 dimensions with a partial HNSW expression index on `vector(1536)` (migration 007). |
 | Citation graph | `citation_edge(citing_scheme, citing_id, cited_scheme, cited_id, cited_study_id NULL, source, observed_at)` | Unresolved targets are allowed, so the frontier can be stored. The old `citation` table stays and its rows are migrated. |
 | Module B | `extraction_run`, `study_extraction` (typed columns), `extracted_intervention`, `extracted_mechanism`, `extracted_finding`, `field_evidence`, `extraction_quarantine` | See §6 |
 | Module C | `source_watermark`, `watch_run`, `watch_step`, `trial_version`, `trial_change`, `materiality_event` | See §7 |
@@ -261,7 +261,7 @@ This is the same agent with a preset: an event-specific question template, a pre
   | Embeddings | `RETT_MODEL_EMBEDDING` | `google/gemini-embedding-001` | from provider usage |
 
   Cost is taken from OpenRouter's reported usage cost when present, otherwise computed from a price table in `config/models.toml`, so prices can change without code changes. The $5 ceiling applies per research run. For scale: the orchestrator alone reaches it at about 1.5 M input + 200 k output tokens, so keep the orchestrator's context lean as §8.2 requires.
-- Fix the current mismatch: `extraction.py` defaults to `openai/gpt-4.1-mini` while the README names `openai/gpt-6-luna`. Increment 2 reads the default from settings.
+- The extraction default now comes from `RETT_MODEL_EXTRACTION` (fallback `OPENROUTER_MODEL`, then `openai/gpt-6-luna`); the old `openai/gpt-4.1-mini` default is gone.
 - Embeddings send only public source text. IRSF Natural History Study data is never embedded.
 - Record every call (request hash → response) through the same archive. `replay` mode makes agent tests deterministic.
 - Fetched text is passed only inside data fields, never as instructions. All system prompts keep the "untrusted data" clause.
@@ -321,11 +321,11 @@ Each increment ends with passing tests and `ruff check`. Refactors that only mov
    - `SourceRecord` / `StudyExtraction` split, with the frontend updated.
    - Typed extraction tables, `verify.py`, repair pass, quarantine, versioning and re-extraction.
    - Embeddings (after D3), `kb query`, `kb compare`.
-3. **Module A:**
+3. **Module A** (built in increment 3; differences from §8 are listed in `rett/agents/AGENTS.md` under Limits: agent LLM calls are not archived, resume uses the run files rather than a checkpointer, and the agent does not run Module B extraction itself):
    - Workspace, plan tools, ledger, graph tools, the four sub-agents, `end_wave`, saturation, `BudgetGuard`, `report_check`.
    - `rett/agents/AGENTS.md`.
    - The adult-communication eval in replay, then one live run.
-4. **Module C:**
+4. **Module C** (built in increment 4; differences from §7: the CTIS records are re-polled and deduplicated but not diffed, contradiction candidates compare intervention, endpoint domain and evidence basis but not mechanisms, and `--dry-run` still saves retrieved records; see `rett/AGENTS.md`, "Weekly watch"):
    - Watermarks, trial diff, materiality rules, digest and escalation hook.
    - Task Scheduler instructions in the README.
    - Two-week replay test: the baseline week, then a week with a synthetic trial status change that fires escalation.
@@ -336,7 +336,7 @@ Each increment ends with passing tests and `ruff check`. Refactors that only mov
 | --- | --- | --- |
 | D1 | Source of truth for evidence | PostgreSQL. The run ledger references DB IDs (§2.2). |
 | D2 | Models per role | `openai/gpt-6.2-sol` ($2 / $10 per M tokens) for orchestrator and critic; `openai/gpt-6-luna` ($0.10 / $0.50) for reader, explorer and extraction. Cost ceiling $5 per research run (§9). |
-| D3 | Embedding backend | OpenRouter embedding API with `google/gemini-embedding-001`. Storage dimension to confirm in increment 2 (§4.1). |
+| D3 | Embedding backend | OpenRouter embedding API with `google/gemini-embedding-001` at 1536 dimensions (confirmed in increment 2, §4.1). |
 | D4 | Raw archive location | Gzipped files on disk (`data/raw/`) indexed in PostgreSQL. |
 | D5 | Citation graph sources | OpenAlex + Europe PMC. Semantic Scholar only if coverage gaps appear. |
 | D6 | CTIS access | Checked in increment 1: the portal's JSON API serves search and full records, so no manual export is needed. It is undocumented and may change. |

@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Rett Research Assistant is an evidence-grounded literature research tool for Rett syndrome. It is research assistance, not clinical advice. The current increment provides live literature search across PubMed, Europe PMC and ClinicalTrials.gov, optional PostgreSQL persistence, and an operator command for OpenRouter extraction. Multi-hop research, knowledge-base views and the weekly watch are planned. Agent orchestration will use LangChain Deep Agents. See [ARCHITECTURE.md](ARCHITECTURE.md) for the target design and [README.md](README.md) for setup.
+Rett Research Assistant is an evidence-grounded literature research tool for Rett syndrome. It is research assistance, not clinical advice. It provides live literature search, optional PostgreSQL persistence, OpenRouter extraction into a queryable knowledge base (Module B), a multi-hop research agent on LangChain Deep Agents (Module A, `rett/agents/`) and a weekly watch with trial diffs and escalation (Module C, `rett/watch/`). The web app shows research runs, the knowledge base, the weekly watch and evaluations, and can start research runs and watch weeks (local, off unless `RETT_WEB_LAUNCH=1`; see [FRONTEND_PLAN.md](FRONTEND_PLAN.md)). See [ARCHITECTURE.md](ARCHITECTURE.md) for the target design and [README.md](README.md) for setup.
 
 ## Layout
 

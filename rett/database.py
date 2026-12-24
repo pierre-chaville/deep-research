@@ -3,7 +3,7 @@ import json
 import os
 import re
 from collections.abc import Iterable
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -12,7 +12,8 @@ from dotenv import dotenv_values
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from .models import CitationEdge, OrgUpdate, Study
+from .models import CitationEdge, OrgUpdate, SourceRecord, StudyExtraction
+from .passages import Passage, abstract_passages
 
 if TYPE_CHECKING:
     from .archive import ArchiveEntry
@@ -33,7 +34,7 @@ def setting(name: str) -> str | None:
     return (value or "").strip() or None
 
 
-def study_identifiers(study: Study) -> set[tuple[str, str]]:
+def study_identifiers(study: SourceRecord) -> set[tuple[str, str]]:
     return {
         (kind, value.lower())
         for kind, value in [
@@ -52,7 +53,7 @@ def trial_scheme(trial_id: str | None) -> str:
 EUROPE_PMC_ARTICLE = "https://europepmc.org/article/"
 
 
-def external_id(study: Study) -> str:
+def external_id(study: SourceRecord) -> str:
     """The source's native identifier for a record, falling back to its URL."""
     url = str(study.url)
     if study.source == "PubMed" and study.pmid:
@@ -80,27 +81,23 @@ def recent_snapshots(url: str) -> list:
         ).fetchall()
 
 
-def load_snapshot(url: str, snapshot_id: int) -> Study | None:
+def load_snapshot(url: str, snapshot_id: int) -> SourceRecord | None:
     with psycopg.connect(url, connect_timeout=5) as conn:
         row = conn.execute(
             "SELECT payload FROM source_snapshot WHERE id = %s", (snapshot_id,)
         ).fetchone()
-    return Study.model_validate(row[0]) if row else None
+    return SourceRecord.from_payload(row[0]) if row else None
 
 
 def urls_with_extractions(url: str, study_urls: list[str]) -> list[str]:
+    """Source URLs, among those given, whose study has an accepted extraction."""
     with psycopg.connect(url, connect_timeout=5) as conn:
         rows = conn.execute(
             """
             SELECT DISTINCT matched.url
             FROM source_snapshot AS matched
+            JOIN current_extraction AS run ON run.study_id = matched.study_id
             WHERE matched.url = ANY(%s)
-              AND EXISTS (
-                  SELECT 1
-                  FROM source_snapshot AS origin
-                  JOIN study_extraction AS run ON run.snapshot_id = origin.id
-                  WHERE origin.study_id = matched.study_id
-              )
             ORDER BY matched.url
             """,
             (study_urls,),
@@ -109,53 +106,315 @@ def urls_with_extractions(url: str, study_urls: list[str]) -> list[str]:
 
 
 def latest_extraction(url: str, study_url: str) -> dict | None:
+    """The current accepted extraction of the study a source URL belongs to."""
     with (
         psycopg.connect(url, connect_timeout=5) as conn,
         conn.cursor(row_factory=dict_row) as cursor,
     ):
         return cursor.execute(
             """
-            SELECT run.id, run.snapshot_id, run.model, run.prompt_version, run.extracted_at,
-                   run.result->'study' AS study, run.result->'field_evidence' AS field_evidence
-            FROM study_extraction AS run
-            JOIN source_snapshot AS origin ON origin.id = run.snapshot_id
-            WHERE origin.study_id IN (
-                SELECT study_id FROM source_snapshot WHERE url = %s
-            )
-            ORDER BY run.extracted_at DESC, run.id DESC
-            LIMIT 1
+            SELECT run.id, run.snapshot_id, run.model, run.prompt_version, run.schema_version,
+                   run.finished_at AS extracted_at, snapshot.payload AS record,
+                   run.result AS extraction
+            FROM current_extraction AS run
+            JOIN source_snapshot AS snapshot ON snapshot.id = run.snapshot_id
+            WHERE run.study_id IN (SELECT study_id FROM source_snapshot WHERE url = %s)
             """,
             (study_url,),
         ).fetchone()
 
 
-def save_extraction(
+def run_result(url: str, run_id: int) -> dict | None:
+    with psycopg.connect(url, connect_timeout=5) as conn:
+        row = conn.execute("SELECT result FROM extraction_run WHERE id = %s", (run_id,)).fetchone()
+    return row[0] if row else None
+
+
+def snapshots_to_extract(url: str, schema_version: int, limit: int) -> list[int]:
+    """One snapshot per study (the newest with text) that has no run at this schema version.
+
+    Covers never-extracted studies, stale extractions from older schema versions and new
+    snapshot versions. Quarantined runs count as runs: retry them explicitly.
+    """
+    with psycopg.connect(url, connect_timeout=5) as conn:
+        rows = conn.execute(
+            """
+            SELECT chosen.id FROM (
+                SELECT DISTINCT ON (study_id) id, study_id
+                FROM source_snapshot
+                ORDER BY study_id, (payload->>'abstract' IS NULL), observed_at DESC, id DESC
+            ) AS chosen
+            WHERE NOT EXISTS (
+                SELECT 1 FROM extraction_run AS run
+                WHERE run.snapshot_id = chosen.id AND run.schema_version = %s
+            )
+            ORDER BY chosen.id
+            LIMIT %s
+            """,
+            (schema_version, limit),
+        )
+        return [row[0] for row in rows]
+
+
+def reusable_run(
     url: str,
     snapshot_id: int,
-    model: str,
+    source_text_sha256: str,
+    schema_version: int,
     prompt_version: str,
-    passages: list[dict],
-    result: dict,
-) -> int:
+    model: str,
+) -> int | None:
+    """An accepted run of this snapshot over the same input, versions and model, if any."""
     with psycopg.connect(url, connect_timeout=5) as conn:
-        return conn.execute(
+        row = conn.execute(
             """
-            INSERT INTO study_extraction (snapshot_id, model, prompt_version, passages, result)
-            VALUES (%s, %s, %s, %s, %s)
+            SELECT id FROM extraction_run
+            WHERE status = 'accepted' AND snapshot_id = %s AND source_text_sha256 = %s
+              AND schema_version = %s AND prompt_version = %s AND requested_model = %s
+            ORDER BY id DESC LIMIT 1
+            """,
+            (snapshot_id, source_text_sha256, schema_version, prompt_version, model),
+        ).fetchone()
+    return row[0] if row else None
+
+
+def quarantined_runs(url: str, limit: int = 50) -> list[dict]:
+    with (
+        psycopg.connect(url, connect_timeout=5) as conn,
+        conn.cursor(row_factory=dict_row) as cursor,
+    ):
+        return cursor.execute(
+            """
+            SELECT run.id, run.snapshot_id, snapshot.payload->>'title' AS title,
+                   run.requested_model, run.finished_at, quarantine.reason, quarantine.errors
+            FROM extraction_run AS run
+            JOIN extraction_quarantine AS quarantine ON quarantine.run_id = run.id
+            JOIN source_snapshot AS snapshot ON snapshot.id = run.snapshot_id
+            WHERE NOT EXISTS (
+                SELECT 1 FROM extraction_run AS later
+                WHERE later.snapshot_id = run.snapshot_id AND later.status = 'accepted'
+                  AND later.id > run.id
+            )
+            ORDER BY run.id DESC LIMIT %s
+            """,
+            (limit,),
+        ).fetchall()
+
+
+def run_passages(url: str, run_id: int) -> tuple[int, list[dict]] | None:
+    """The snapshot and the exact passages an earlier run read, in their original order."""
+    with (
+        psycopg.connect(url, connect_timeout=5) as conn,
+        conn.cursor(row_factory=dict_row) as cursor,
+    ):
+        run = cursor.execute(
+            "SELECT snapshot_id, passage_ids FROM extraction_run WHERE id = %s", (run_id,)
+        ).fetchone()
+        if run is None:
+            return None
+        rows = cursor.execute(
+            """
+            SELECT passage.id, passage.locator, passage.passage AS text, passage.url,
+                   passage.quantitative, passage.section
+            FROM unnest(%s::bigint[]) WITH ORDINALITY AS wanted(id, position)
+            JOIN evidence_passage AS passage ON passage.id = wanted.id
+            ORDER BY wanted.position
+            """,
+            (run["passage_ids"],),
+        ).fetchall()
+    return run["snapshot_id"], [{k: v for k, v in row.items() if k != "id"} for row in rows]
+
+
+def save_extraction_run(
+    url: str,
+    snapshot_id: int,
+    passages: list[Passage],
+    *,
+    status: str,
+    schema_version: int,
+    prompt_version: str,
+    requested_model: str,
+    model: str | None,
+    source_text_sha256: str,
+    attempts: int,
+    input_tokens: int,
+    output_tokens: int,
+    cost_usd: float | None,
+    started_at,
+    extraction: StudyExtraction | None = None,
+    quarantine: tuple[str, str | None, list[str]] | None = None,
+) -> int:
+    """Store one run in a transaction: its passages, the run, and typed rows or quarantine."""
+    with psycopg.connect(url, connect_timeout=5) as conn:
+        passage_ids = [_save_passage(conn, snapshot_id, passage) for passage in passages]
+        run_id = conn.execute(
+            """
+            INSERT INTO extraction_run (snapshot_id, status, schema_version, prompt_version,
+                                        requested_model, model, source_text_sha256, passage_ids,
+                                        attempts, input_tokens, output_tokens, cost_usd,
+                                        started_at, result)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             RETURNING id
             """,
-            (snapshot_id, model, prompt_version, Jsonb(passages), Jsonb(result)),
+            (
+                snapshot_id,
+                status,
+                schema_version,
+                prompt_version,
+                requested_model,
+                model,
+                source_text_sha256,
+                passage_ids,
+                attempts,
+                input_tokens,
+                output_tokens,
+                cost_usd,
+                started_at,
+                Jsonb(extraction.model_dump(mode="json")) if extraction else None,
+            ),
         ).fetchone()[0]
+        if extraction is not None:
+            by_locator = {p.locator: i for p, i in zip(passages, passage_ids, strict=True)}
+            _save_typed_extraction(conn, run_id, extraction, by_locator)
+        if quarantine is not None:
+            reason, raw_output, errors = quarantine
+            conn.execute(
+                """
+                INSERT INTO extraction_quarantine (run_id, reason, raw_output, errors)
+                VALUES (%s, %s, %s, %s)
+                """,
+                (run_id, reason, raw_output, Jsonb(errors)),
+            )
+        return run_id
 
 
-def save_studies(url: str, studies: list[Study]) -> None:
+def _save_passage(conn: psycopg.Connection, snapshot_id: int, passage: Passage) -> int:
+    digest = hashlib.sha256(passage.text.encode()).hexdigest()
+    return conn.execute(
+        """
+        INSERT INTO evidence_passage (snapshot_id, locator, passage, text_sha256, url, section,
+                                      quantitative)
+        VALUES (%s, %s, %s, %s, %s, %s, %s)
+        ON CONFLICT (snapshot_id, locator, text_sha256)
+        DO UPDATE SET quantitative = EXCLUDED.quantitative
+        RETURNING id
+        """,
+        (
+            snapshot_id,
+            passage.locator,
+            passage.text,
+            digest,
+            passage.url,
+            passage.section,
+            passage.quantitative,
+        ),
+    ).fetchone()[0]
+
+
+def _save_typed_extraction(
+    conn: psycopg.Connection, run_id: int, extraction: StudyExtraction, passage_ids: dict
+) -> None:
+    population = extraction.population.model_dump() if extraction.population else {}
+    conn.execute(
+        """
+        INSERT INTO extracted_study (run_id, study_design, evidence_basis, publication_status,
+                                     age_group, age_range, sex, mutation, sample_size,
+                                     model_strain, limitations, adult_relevance,
+                                     examined_sections)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        """,
+        (
+            run_id,
+            extraction.study_design,
+            extraction.evidence_basis,
+            extraction.publication_status,
+            extraction.age_group,
+            population.get("age_range"),
+            population.get("sex"),
+            population.get("mutation"),
+            population.get("sample_size"),
+            population.get("model_strain"),
+            extraction.limitations,
+            extraction.adult_relevance,
+            list(extraction.examined_sections),
+        ),
+    )
+    with conn.cursor() as cursor:
+        cursor.executemany(
+            """
+            INSERT INTO extracted_intervention (run_id, ordinal, name, regimen, modality)
+            VALUES (%s, %s, %s, %s, %s)
+            """,
+            [
+                (run_id, index, item.name, item.regimen, item.modality)
+                for index, item in enumerate(extraction.interventions)
+            ],
+        )
+        cursor.executemany(
+            "INSERT INTO extracted_mechanism (run_id, ordinal, description) VALUES (%s, %s, %s)",
+            [(run_id, index, item.description) for index, item in enumerate(extraction.mechanisms)],
+        )
+        cursor.executemany(
+            """
+            INSERT INTO extracted_finding (run_id, ordinal, endpoint, endpoint_domain, result,
+                                           effect_size, significance, uncertainty, table_locator)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            [
+                (
+                    run_id,
+                    index,
+                    item.endpoint,
+                    item.endpoint_domain,
+                    item.result,
+                    item.effect_size,
+                    item.significance,
+                    item.uncertainty,
+                    item.table_locator,
+                )
+                for index, item in enumerate(extraction.findings)
+            ],
+        )
+        cursor.executemany(
+            """
+            INSERT INTO field_evidence (run_id, field_path, passage_id, identifier, url, locator,
+                                        quote, basis, verification, char_start, char_end)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            [
+                (
+                    run_id,
+                    path,
+                    passage_ids.get(item.locator) if item.basis != "structured" else None,
+                    item.identifier,
+                    str(item.url),
+                    item.locator,
+                    item.quote,
+                    item.basis,
+                    item.verification,
+                    item.char_start,
+                    item.char_end,
+                )
+                for path, item in extraction.field_evidence.items()
+            ],
+        )
+
+
+@dataclass(frozen=True)
+class SavedRecord:
+    study_id: int
+    snapshot_id: int
+    new_study: bool  # no stored record shared any of its identifiers
+    new_snapshot: bool  # this content was not stored before for this source record
+
+
+def save_studies(url: str, studies: list[SourceRecord]) -> list[SavedRecord]:
     with psycopg.connect(url, connect_timeout=5) as conn:
         conn.execute("SELECT pg_advisory_xact_lock(%s)", (WRITE_LOCK,))
-        for study in studies:
-            _save_study(conn, study)
+        return [_save_study(conn, study) for study in studies]
 
 
-def _save_study(conn: psycopg.Connection, study: Study) -> None:
+def _save_study(conn: psycopg.Connection, study: SourceRecord) -> SavedRecord:
     identifiers = sorted(study_identifiers(study))
     schemes, values = zip(*identifiers)
     matching_ids = [
@@ -203,12 +462,15 @@ def _save_study(conn: psycopg.Connection, study: Study) -> None:
         """,
         (study_id, study.source, external_id(study), url, digest, Jsonb(payload)),
     ).fetchone()
-    if snapshot and study.abstract:
-        locator = "Brief summary" if study.trial_id else "Abstract"
-        conn.execute(
-            "INSERT INTO evidence_passage (snapshot_id, locator, passage) VALUES (%s, %s, %s)",
-            (snapshot[0], locator, study.abstract),
-        )
+    if snapshot:
+        for passage in abstract_passages(study):
+            _save_passage(conn, snapshot[0], passage)
+        return SavedRecord(study_id, snapshot[0], not matching_ids, True)
+    existing = conn.execute(
+        "SELECT id FROM source_snapshot WHERE source = %s AND external_id = %s AND content_hash = %s",
+        (study.source, external_id(study), digest),
+    ).fetchone()
+    return SavedRecord(study_id, existing[0], not matching_ids, False)
 
 
 def save_raw_responses(url: str, entries: Iterable["ArchiveEntry"]) -> None:
@@ -268,8 +530,11 @@ def save_citation_edges(url: str, edges: Iterable[CitationEdge]) -> None:
         )
 
 
-def save_org_updates(url: str, updates: Iterable[OrgUpdate]) -> None:
-    """Store organization pages; a page whose content is unchanged is not stored again."""
+def save_org_updates(url: str, updates: Iterable[OrgUpdate]) -> list[str]:
+    """Store organization pages; a page whose content is unchanged is not stored again.
+
+    Returns one status per page, in order: "new", "changed" or "unchanged".
+    """
     rows = []
     for update in updates:
         payload = update.model_dump(mode="json")
@@ -289,16 +554,66 @@ def save_org_updates(url: str, updates: Iterable[OrgUpdate]) -> None:
             )
         )
     if not rows:
-        return
+        return []
+    statuses = []
+    with psycopg.connect(url, connect_timeout=5) as conn:
+        for row in rows:
+            seen = conn.execute(
+                "SELECT 1 FROM org_update WHERE source = %s AND external_id = %s LIMIT 1",
+                row[:2],
+            ).fetchone()
+            stored = conn.execute(
+                """
+                INSERT INTO org_update (source, external_id, kind, url, title, published_at,
+                                        modified_at, categories, text, content_hash)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (source, external_id, content_hash) DO NOTHING
+                RETURNING id
+                """,
+                row,
+            ).fetchone()
+            statuses.append("unchanged" if not stored else "changed" if seen else "new")
+    return statuses
+
+
+def vector_literal(vector: list[float]) -> str:
+    """pgvector text input, so no client-side vector adapter is needed."""
+    return "[" + ",".join(repr(float(value)) for value in vector) + "]"
+
+
+def passages_without_embedding(
+    url: str, model: str, min_characters: int, limit: int
+) -> list[tuple[int, str]]:
+    with psycopg.connect(url, connect_timeout=5) as conn:
+        return conn.execute(
+            """
+            SELECT passage.id, passage.passage FROM evidence_passage AS passage
+            WHERE length(passage.passage) >= %s
+              AND NOT EXISTS (
+                  SELECT 1 FROM passage_embedding AS embedding
+                  WHERE embedding.passage_id = passage.id AND embedding.model = %s
+              )
+            ORDER BY passage.id LIMIT %s
+            """,
+            (min_characters, model, limit),
+        ).fetchall()
+
+
+def save_embeddings(
+    url: str, model: str, dimensions: int, rows: list[tuple[int, str, list[float]]]
+) -> None:
+    """Store (passage_id, input_sha256, vector) rows; an existing embedding is kept."""
     with psycopg.connect(url, connect_timeout=5) as conn, conn.cursor() as cursor:
         cursor.executemany(
             """
-            INSERT INTO org_update (source, external_id, kind, url, title, published_at,
-                                    modified_at, categories, text, content_hash)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-            ON CONFLICT (source, external_id, content_hash) DO NOTHING
+            INSERT INTO passage_embedding (passage_id, model, embedding, dimensions, input_sha256)
+            VALUES (%s, %s, %s::vector, %s, %s)
+            ON CONFLICT (passage_id, model) DO NOTHING
             """,
-            rows,
+            [
+                (passage_id, model, vector_literal(vector), dimensions, digest)
+                for passage_id, digest, vector in rows
+            ],
         )
 
 

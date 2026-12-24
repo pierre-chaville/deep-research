@@ -2,32 +2,30 @@ import re
 from datetime import date
 
 from ..http import HttpGateway
-from ..models import Population, Study
+from ..models import Population, SourceRecord
 
 TRIALS = "https://clinicaltrials.gov/api/v2"
 
 
-def search(gateway: HttpGateway, query: str, limit: int = 12) -> list[Study]:
+def search(gateway: HttpGateway, query: str, limit: int = 12) -> list[SourceRecord]:
     data = gateway.get(f"{TRIALS}/studies", {"query.term": query, "pageSize": limit}).json()
     return [parse_study(row) for row in data.get("studies", [])]
 
 
-def parse_study(row: dict) -> Study:
+def parse_study(row: dict) -> SourceRecord:
     protocol = row["protocolSection"]
     identity = protocol["identificationModule"]
     nct = identity["nctId"]
     design = protocol.get("designModule", {})
     eligibility = protocol.get("eligibilityModule", {})
-    age_range = " – ".join(
-        filter(
-            None,
-            [
-                eligibility.get("minimumAge"),
-                eligibility.get("maximumAge"),
-            ],
-        )
-    )
-    return Study(
+    minimum, maximum = eligibility.get("minimumAge"), eligibility.get("maximumAge")
+    if minimum and maximum:
+        age_range = f"{minimum} – {maximum}"
+    else:
+        # A single bound is a limit, not an age: say which side it is on.
+        age_range = f"{minimum} and older" if minimum else f"up to {maximum}" if maximum else None
+    enrollment = design.get("enrollmentInfo", {})
+    return SourceRecord(
         title=identity["briefTitle"],
         source="ClinicalTrials.gov",
         trial_id=nct,
@@ -36,9 +34,10 @@ def parse_study(row: dict) -> Study:
         study_type=design.get("studyType"),
         phase=", ".join(design.get("phases", [])) or None,
         population=Population(
-            age_range=age_range or None,
+            age_range=age_range,
             sex=eligibility.get("sex"),
-            sample_size=design.get("enrollmentInfo", {}).get("count"),
+            # ESTIMATED counts are planned enrollment, not participants.
+            sample_size=enrollment.get("count") if enrollment.get("type") == "ACTUAL" else None,
         ),
     )
 

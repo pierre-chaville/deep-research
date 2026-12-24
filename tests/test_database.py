@@ -1,5 +1,6 @@
 import os
 import unittest
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import psycopg
@@ -13,19 +14,24 @@ from rett.database import (
     latest_extraction,
     load_snapshot,
     migrate,
+    quarantined_runs,
     recent_snapshots,
+    reusable_run,
+    run_passages,
     save_citation_edges,
-    save_extraction,
+    save_extraction_run,
     save_org_updates,
     save_raw_responses,
     save_studies,
+    snapshots_to_extract,
     study_identifiers,
     urls_with_extractions,
 )
-from rett.models import CitationEdge, OrgUpdate, Study, WorkRef
+from rett.models import CitationEdge, OrgUpdate, SourceRecord, StudyExtraction, WorkRef
+from rett.passages import Passage
 
 # All identifiers below are synthetic.
-TRIAL = Study(
+TRIAL = SourceRecord(
     title="Trial",
     source="ClinicalTrials.gov",
     trial_id="NCT00000001",
@@ -43,7 +49,7 @@ class IdentityTests(unittest.TestCase):
         self.assertEqual(external_id(TRIAL), "NCT00000001")
         ctis_trial = TRIAL.model_copy(update={"source": "CTIS", "trial_id": "2024-500001-00-00"})
         self.assertEqual(external_id(ctis_trial), "2024-500001-00-00")
-        pubmed = Study(
+        pubmed = SourceRecord(
             title="Paper", source="PubMed", pmid="1", url="https://pubmed.ncbi.nlm.nih.gov/1/"
         )
         self.assertEqual(external_id(pubmed), "1")
@@ -72,14 +78,14 @@ class PersistenceTests(unittest.TestCase):
         url = make_conninfo(base_url, options=f"-csearch_path={schema},public")
         migrate(url)
         migrate(url)
-        pubmed = Study(
+        pubmed = SourceRecord(
             title="Communication",
             source="PubMed",
             pmid="123",
             url="https://pubmed.ncbi.nlm.nih.gov/123/",
             abstract="Initial abstract",
         )
-        europe = Study(
+        europe = SourceRecord(
             title="Communication",
             source="Europe PMC",
             doi="10.1234/Example",
@@ -104,28 +110,122 @@ class PersistenceTests(unittest.TestCase):
         self.assertEqual(snapshot.abstract, "Revised abstract")
         study_urls = [str(pubmed.url), str(europe.url), "https://example.org/missing"]
         self.assertEqual(urls_with_extractions(url, study_urls), [])
-        extraction_id = save_extraction(
+        # One snapshot per study is chosen: the newest with text.
+        self.assertEqual(snapshots_to_extract(url, 2, 10), [snapshot_id])
+
+        abstract = Passage("Abstract", snapshot.abstract, str(pubmed.url))
+        table = Passage("Table 1, row 1", "Score | 2", str(pubmed.url), True, "full_text_tables")
+        run = {
+            "schema_version": 2,
+            "prompt_version": "2",
+            "requested_model": "synthetic/model",
+            "source_text_sha256": "synthetic-digest",
+            "attempts": 1,
+            "input_tokens": 10,
+            "output_tokens": 5,
+            "cost_usd": 0.001,
+            "started_at": datetime(2026, 1, 1, tzinfo=UTC),
+        }
+        quarantined = save_extraction_run(
             url,
             snapshot_id,
-            "synthetic/model",
-            "test",
-            [{"locator": "Abstract", "text": snapshot.abstract}],
-            {"study": snapshot.model_dump(mode="json"), "field_evidence": {}},
+            [abstract],
+            status="quarantined",
+            model=None,
+            quarantine=("The output failed schema validation.", "{", ["x: invalid"]),
+            **run,
         )
+        self.assertEqual(snapshots_to_extract(url, 2, 10), [])  # retried only explicitly
+        self.assertEqual([row["id"] for row in quarantined_runs(url)], [quarantined])
+        extraction = StudyExtraction.model_validate(
+            {
+                "study_design": "observational",
+                "population": {"sample_size": 2},
+                "interventions": [{"name": "Device", "modality": "assistive_device"}],
+                "findings": [
+                    {
+                        "endpoint": "Score",
+                        "endpoint_domain": "communication",
+                        "evidence": [
+                            {
+                                "identifier": "PMID:123",
+                                "url": str(pubmed.url),
+                                "locator": "Table 1, row 1",
+                                "quote": "Score",
+                            }
+                        ],
+                    }
+                ],
+                "examined_sections": ["abstract", "full_text_tables"],
+                "field_evidence": {
+                    "findings.0.endpoint": {
+                        "identifier": "PMID:123",
+                        "url": str(pubmed.url),
+                        "locator": "Table 1, row 1",
+                        "quote": "Score",
+                        "basis": "quoted",
+                        "verification": "exact",
+                        "char_start": 0,
+                        "char_end": 5,
+                    }
+                },
+            }
+        )
+        accepted = save_extraction_run(
+            url,
+            snapshot_id,
+            [abstract, table],
+            status="accepted",
+            model="synthetic/model-2026",
+            extraction=extraction,
+            **run,
+        )
+        self.assertEqual(quarantined_runs(url), [])
+        self.assertEqual(
+            reusable_run(url, snapshot_id, "synthetic-digest", 2, "2", "synthetic/model"), accepted
+        )
+        self.assertIsNone(
+            reusable_run(url, snapshot_id, "synthetic-digest", 3, "2", "synthetic/model")
+        )
+        self.assertEqual(snapshots_to_extract(url, 3, 10), [snapshot_id])  # stale at v3
+        found_snapshot, passages = run_passages(url, accepted)
+        self.assertEqual(found_snapshot, snapshot_id)
+        self.assertEqual([Passage(**row) for row in passages], [abstract, table])
+
         with psycopg.connect(url) as conn:
-            row = conn.execute(
-                "SELECT snapshot_id, model, result FROM study_extraction WHERE id = %s",
-                (extraction_id,),
-            ).fetchone()
-        self.assertEqual(row[:2], (snapshot_id, "synthetic/model"))
+            # The abstract passage was reused, the table passage added.
+            self.assertEqual(conn.execute("SELECT count(*) FROM evidence_passage").fetchone()[0], 4)
+            self.assertEqual(
+                conn.execute(
+                    "SELECT study_design, sample_size, examined_sections FROM extracted_study"
+                ).fetchone(),
+                ("observational", 2, ["abstract", "full_text_tables"]),
+            )
+            self.assertEqual(
+                conn.execute(
+                    """
+                    SELECT finding.endpoint_domain, passage.locator, evidence.basis
+                    FROM extracted_finding AS finding
+                    JOIN field_evidence AS evidence ON evidence.run_id = finding.run_id
+                    JOIN evidence_passage AS passage ON passage.id = evidence.passage_id
+                    """
+                ).fetchone(),
+                ("communication", "Table 1, row 1", "quoted"),
+            )
+            self.assertEqual(
+                conn.execute("SELECT modality FROM extracted_intervention").fetchone(),
+                ("assistive_device",),
+            )
+
         self.assertIsNone(latest_extraction(url, "https://example.org/missing"))
         self.assertEqual(
             urls_with_extractions(url, study_urls), sorted([str(pubmed.url), str(europe.url)])
         )
-        # Either source URL can resolve the extraction after the studies are merged.
+        # Either source URL resolves the extraction after the studies are merged.
         latest = latest_extraction(url, str(europe.url))
-        self.assertEqual(latest["id"], extraction_id)
-        self.assertEqual(latest["study"]["abstract"], "Revised abstract")
+        self.assertEqual((latest["id"], latest["schema_version"]), (accepted, 2))
+        self.assertEqual(latest["record"]["abstract"], "Revised abstract")
+        self.assertEqual(StudyExtraction.model_validate(latest["extraction"]), extraction)
 
     def test_archive_index_citation_edges_and_identity_migration(self):
         base_url = os.environ["RETT_TEST_DATABASE_URL"]
