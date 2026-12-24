@@ -9,7 +9,7 @@ from fastapi import Depends, FastAPI, HTTPException, Path, Query
 from fastapi.responses import PlainTextResponse
 from pydantic import Field, HttpUrl, ValidationError
 
-from . import kb
+from . import evaluation, kb
 from .agents import browse
 from .archive import configured_archive
 from .database import (
@@ -464,3 +464,66 @@ def watch_events(status: EventStatus | None = None) -> list[dict[str, Any]]:
         return watch_browse.list_events(_kb_url(), status)
     except psycopg.Error as error:
         raise _kb_error(error) from None
+
+
+ScenarioName = Annotated[str, Path(pattern=r"^[a-z0-9-]+$")]
+
+
+class EvalResult(Record):
+    run_id: str
+    scenario: str
+    question: str | None = Field(description="The run's question; None if the run is missing.")
+    scored_at: float = Field(description="Unix time the score file was written.")
+    passed: bool
+    metrics: dict[str, Any]
+    checks: dict[str, bool]
+    expected: dict[str, Any] | None = Field(
+        description="Thresholds scored against; None for scores saved before they were recorded."
+    )
+    details: dict[str, Any] | None = Field(
+        description="Failed quotes and unresolved markers; None for older scores."
+    )
+
+
+class EvalOverview(Record):
+    scenarios: list[dict[str, Any]]
+    results: list[EvalResult]
+    runs_error: str | None = None
+
+
+def _run_questions() -> tuple[dict[str, str], str | None]:
+    try:
+        return {run.run_id: run.question for run in browse.list_runs()}, None
+    except browse.READ_ERRORS:
+        return {}, "Could not read the research run files; questions are not shown."
+
+
+@app.get("/api/eval", response_model=EvalOverview)
+def eval_overview() -> EvalOverview:
+    try:
+        scenarios, results = evaluation.list_scenarios(), evaluation.list_results()
+    except (OSError, ValueError):
+        raise HTTPException(
+            500, "Could not read eval/scenarios or eval/results. A file may be malformed."
+        ) from None
+    questions, runs_error = _run_questions()
+    return EvalOverview(
+        scenarios=scenarios,
+        results=[
+            EvalResult.model_validate(score | {"question": questions.get(score["run_id"])})
+            for score in results
+        ],
+        runs_error=runs_error,
+    )
+
+
+@app.get("/api/eval/results/{run_id}/{scenario}", response_model=EvalResult)
+def eval_result(run_id: RunId, scenario: ScenarioName) -> EvalResult:
+    try:
+        score = evaluation.read_result(run_id, scenario)
+    except FileNotFoundError:
+        raise HTTPException(404, f"No score of run {run_id} for scenario {scenario}.") from None
+    except (OSError, ValueError):
+        raise HTTPException(500, f"Could not read the score of run {run_id}.") from None
+    questions, _ = _run_questions()
+    return EvalResult.model_validate(score | {"question": questions.get(run_id)})

@@ -36,6 +36,19 @@ const routes = [
     meta: { title: 'Watch week' },
   },
   {
+    path: '/eval',
+    name: 'eval',
+    component: () => import('./views/EvalView.vue'),
+    meta: { title: 'Evaluation' },
+  },
+  {
+    path: '/eval/:runId/:scenario([a-z0-9-]+)',
+    name: 'eval-result',
+    component: () => import('./views/EvalResultView.vue'),
+    props: true,
+    meta: { title: 'Evaluation' },
+  },
+  {
     path: '/runs',
     name: 'runs',
     component: () => import('./views/RunsView.vue'),

@@ -60,10 +60,13 @@ Views: `/watch` (week timeline, source health, rule matches across weeks) and `/
 - Materiality events across weeks with status and the linked run; source health (watermarks, failures per week).
 - Endpoints: `/api/watch/weeks` (with watermarks), `/api/watch/weeks/{week}`, `/api/watch/events`.
 
-## Phase 4: evaluation
+## Phase 4: evaluation (done)
+
+Views: `/eval` (scenarios with their checks; every score, newest first, with trends against the previous score of the same scenario) and `/eval/{run}/{scenario}` (checks with threshold and measured value, citation integrity, plan coverage, run process). Scores now record their thresholds (`expected`) and which ledger entries and report markers failed (`details`); older scores lack them and the page says so.
+
 
 - Scenario list with their property checks; a result page with metrics and checks, failing checks linked to the ledger entry or sub-question; one scenario's results across runs, to catch regressions after a prompt or model change.
-- Endpoints: `/api/eval/scenarios`, `/api/eval/results`.
+- Endpoints: `/api/eval` (scenarios and all scores), `/api/eval/results/{run_id}/{scenario}`.
 
 ## Phase 5: launching from the browser
 

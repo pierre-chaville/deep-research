@@ -50,8 +50,12 @@ def score_run(ws: Workspace, scenario: dict) -> dict:
     known = {entry.id for entry in ledger}
     resolved = [marker for marker in markers if marker in known]
     quotes = {"exact": 0, "normalized": 0, "failed": 0}
+    failed_quotes = []
     for entry in ledger:
-        quotes[requote(ws, entry)] += 1
+        verification = requote(ws, entry)
+        quotes[verification] += 1
+        if verification == "failed":
+            failed_quotes.append(entry.id)
     covered = coverage(plan, ledger, checks, ws.searches())
     labelled = [entry for entry in ledger if entry.study_design and entry.endpoint_domain]
     state, budget = ws.state(), ws.read_json("budget.json", {})
@@ -123,6 +127,11 @@ def score_run(ws: Workspace, scenario: dict) -> dict:
         "metrics": metrics,
         "checks": results,
         "passed": all(results.values()),
+        "expected": expected,  # the thresholds these checks were scored against
+        "details": {
+            "failed_quotes": failed_quotes,  # ledger entries whose quote no longer verifies
+            "unresolved_markers": sorted(set(markers) - known),  # report markers not in it
+        },
     }
 
 
@@ -131,3 +140,47 @@ def save_score(ws: Workspace, score: dict, results: Path = RESULTS) -> Path:
     path = results / f"{ws.root.name}-{score['scenario']}.json"
     path.write_text(json.dumps(score, indent=2, default=str), encoding="utf-8")
     return path
+
+
+# Read side for the web app. Scores written before `expected` and `details` were recorded
+# lack them; the reader reports that rather than filling them in.
+RESULT_NAME = re.compile(r"^(\d{8}T\d{6}Z-[0-9a-f]{6})-([a-z0-9-]+)\.json$")
+
+
+def list_scenarios(scenarios: Path | None = None) -> list[dict]:
+    root = scenarios or SCENARIOS
+    out = []
+    for path in sorted(root.glob("*.toml")):
+        with path.open("rb") as file:
+            scenario = tomllib.load(file)
+        out.append(scenario | {"name": scenario.get("name", path.stem), "file": path.name})
+    return out
+
+
+def _read_result(path: Path, run_id: str, scenario: str) -> dict:
+    score = json.loads(path.read_text(encoding="utf-8"))
+    return score | {
+        "run_id": run_id,
+        "scenario": score.get("scenario") or scenario,
+        "scored_at": path.stat().st_mtime,
+        "expected": score.get("expected"),
+        "details": score.get("details"),
+    }
+
+
+def list_results(results: Path | None = None) -> list[dict]:
+    """Every saved score, oldest run first (run IDs start with their UTC start time)."""
+    root = results or RESULTS
+    out = []
+    for path in sorted(root.glob("*.json")):
+        if match := RESULT_NAME.match(path.name):
+            out.append(_read_result(path, *match.groups()))
+    return out
+
+
+def read_result(run_id: str, scenario: str, results: Path | None = None) -> dict:
+    """One saved score. Raises FileNotFoundError when there is none."""
+    path = (results or RESULTS) / f"{run_id}-{scenario}.json"
+    if not RESULT_NAME.match(path.name):
+        raise FileNotFoundError(path.name)
+    return _read_result(path, run_id, scenario)

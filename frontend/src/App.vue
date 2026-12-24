@@ -11,6 +11,7 @@ const links = [
   { to: '/kb', label: 'Knowledge base' },
   { to: '/watch', label: 'Weekly watch' },
   { to: '/runs', label: 'Research runs' },
+  { to: '/eval', label: 'Evaluation' },
 ]
 
 function toggleTheme() {

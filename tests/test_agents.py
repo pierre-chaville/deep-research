@@ -493,6 +493,9 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(tampered["metrics"]["quote_match"]["failed"], 1)
         self.assertGreater(tampered["metrics"]["fabrication_rate"], 0)
         self.assertFalse(tampered["checks"]["max_fabrication_rate"])
+        self.assertEqual(tampered["details"]["failed_quotes"], ["E1"])
+        self.assertEqual(tampered["details"]["unresolved_markers"], [])
+        self.assertEqual(tampered["expected"]["max_cost_usd"], 0)
 
     def test_hard_budget_stop_writes_the_fallback_report(self):
         tmp = tempfile.TemporaryDirectory()

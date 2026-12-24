@@ -94,7 +94,7 @@ The research agent (Module A) decomposes a question into sub-questions, dispatch
 - Everything a run produces is in `runs/<run_id>/` (git-ignored): the plan and its revision log, the evidence ledger, adversarial checks, the search log, the citation graph, sub-agent notes and `report.md`.
 - Every quote in the ledger is verified against the stored source text. The report cites ledger entries; references, the search log and the unexplored frontier are rendered from the run files, and model interpretation is labeled. If the agent cannot finish a checked report, a deterministic report of the verified evidence is written instead.
 - Budgets are hard ceilings (cost, wall clock, API calls, citation depth, sub-agent dispatches). The run stops at 110 % of the cost or time budget at the latest.
-- `eval score` checks a run against a scenario's properties (citation traceability, quote re-verification, fabrication rate 0, coverage, cost) without an LLM judge.
+- `eval score` checks a run against a scenario's properties (citation traceability, quote re-verification, fabrication rate 0, coverage, cost) without an LLM judge. The score also records the thresholds used and which ledger entries or report markers failed. **Evaluation** in the web app lists the scenarios and every score with trends across runs, and opens each score with its failures linked to the run's evidence.
 
 To follow a run in the browser, open **Research runs** in the web app (`npm run dev`, with the API running): it shows the plan and its revisions, each round, the sub-agents launched and their reports, the evidence ledger, the critic's checks, every search, the citation graph and the report. A run in progress refreshes every 5 seconds.
 

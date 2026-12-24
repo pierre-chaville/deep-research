@@ -1,5 +1,6 @@
 <script setup>
 import { computed } from 'vue'
+import { RouterLink } from 'vue-router'
 import Badge from '../ui/Badge.vue'
 import IdentifierLink from '../ui/IdentifierLink.vue'
 import MeterBar from '../ui/MeterBar.vue'
@@ -70,7 +71,7 @@ const metricLabels = {
       <p v-if="!detail.evaluations.length" class="mt-2 text-sm">This run has not been scored. Score it with <code class="font-mono">python -m rett eval score {{ detail.summary.run_id }} --scenario &lt;name&gt;</code>.</p>
       <div v-for="score in detail.evaluations" :key="score.scenario" class="mt-3">
         <p class="flex flex-wrap items-center gap-2">
-          <span class="font-semibold">Scenario {{ score.scenario }}</span>
+          <RouterLink :to="`/eval/${detail.summary.run_id}/${score.scenario}`" class="font-semibold underline underline-offset-4">Scenario {{ score.scenario }}</RouterLink>
           <Badge :tone="score.passed ? 'good' : 'bad'">{{ score.passed ? 'Passed' : 'Failed' }}</Badge>
         </p>
         <p class="mt-1 text-sm text-emerald-950/70 dark:text-emerald-100/70">Deterministic checks: every quote is re-verified against the stored text, and every citation is resolved against the ledger. No model judges pass or fail.</p>
