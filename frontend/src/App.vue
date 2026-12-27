@@ -19,7 +19,7 @@ function toggleTheme() {
   const theme = darkMode.value ? 'dark' : 'light'
   document.documentElement.dataset.theme = theme
   try {
-    localStorage.setItem('rett-theme', theme)
+    localStorage.setItem('gene-research-theme', theme)
   } catch {
     // Keep the theme active for this page when storage is unavailable.
   }
@@ -30,7 +30,7 @@ function toggleTheme() {
   <header class="border-b border-emerald-950/15 dark:border-emerald-100/20">
     <div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-4">
       <div class="flex flex-wrap items-center gap-x-6 gap-y-2">
-        <RouterLink to="/" class="font-semibold">Rett Research Assistant</RouterLink>
+        <RouterLink to="/" class="font-semibold">Genetic Disease Research Assistant</RouterLink>
         <nav aria-label="Main">
           <ul class="flex flex-wrap gap-1">
             <li v-for="link in links" :key="link.to">

@@ -8,8 +8,8 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 from psycopg.types.json import Jsonb
 
-from rett.archive import ArchiveEntry
-from rett.database import (
+from gene_research.archive import ArchiveEntry
+from gene_research.database import (
     external_id,
     latest_extraction,
     load_snapshot,
@@ -27,8 +27,8 @@ from rett.database import (
     study_identifiers,
     urls_with_extractions,
 )
-from rett.models import CitationEdge, OrgUpdate, SourceRecord, StudyExtraction, WorkRef
-from rett.passages import Passage
+from gene_research.models import CitationEdge, OrgUpdate, SourceRecord, StudyExtraction, WorkRef
+from gene_research.passages import Passage
 
 # All identifiers below are synthetic.
 TRIAL = SourceRecord(
@@ -66,11 +66,13 @@ class IdentityTests(unittest.TestCase):
             WorkRef(title="No identifier")
 
 
-@unittest.skipUnless(os.getenv("RETT_TEST_DATABASE_URL"), "requires PostgreSQL with pgvector")
+@unittest.skipUnless(
+    os.getenv("GENE_RESEARCH_TEST_DATABASE_URL"), "requires PostgreSQL with pgvector"
+)
 class PersistenceTests(unittest.TestCase):
     def test_merge_and_snapshot_versions(self):
-        base_url = os.environ["RETT_TEST_DATABASE_URL"]
-        schema = f"rett_test_{uuid4().hex}"
+        base_url = os.environ["GENE_RESEARCH_TEST_DATABASE_URL"]
+        schema = f"gene_research_test_{uuid4().hex}"
         with psycopg.connect(base_url, autocommit=True) as conn:
             conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
             self.addCleanup(self.drop_schema, base_url, schema)
@@ -228,8 +230,8 @@ class PersistenceTests(unittest.TestCase):
         self.assertEqual(StudyExtraction.model_validate(latest["extraction"]), extraction)
 
     def test_archive_index_citation_edges_and_identity_migration(self):
-        base_url = os.environ["RETT_TEST_DATABASE_URL"]
-        schema = f"rett_test_{uuid4().hex}"
+        base_url = os.environ["GENE_RESEARCH_TEST_DATABASE_URL"]
+        schema = f"gene_research_test_{uuid4().hex}"
         with psycopg.connect(base_url, autocommit=True) as conn:
             conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
             self.addCleanup(self.drop_schema, base_url, schema)

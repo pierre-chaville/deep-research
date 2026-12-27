@@ -252,7 +252,7 @@ def _render_extraction(extract: dict) -> list[str]:
     groups = [
         ("Accepted", extract["accepted"], None),
         (
-            "Quarantined (output did not validate; see `python -m rett extract --quarantined`)",
+            "Quarantined (output did not validate; see `python -m gene_research extract --quarantined`)",
             extract["quarantined"],
             "reason",
         ),

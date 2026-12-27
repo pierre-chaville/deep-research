@@ -10,10 +10,10 @@ from unittest.mock import patch
 import httpx
 from fastapi.testclient import TestClient
 
-from rett.api import app
-from rett.archive import Archive, ArchiveMiss, configured_archive, request_key
-from rett.http import HttpGateway, Policy
-from rett.telemetry import Tracer
+from gene_research.api import app
+from gene_research.archive import Archive, ArchiveMiss, configured_archive, request_key
+from gene_research.http import HttpGateway, Policy
+from gene_research.telemetry import Tracer
 
 URL = "https://api.example.org/records"
 FAST = {"api.example.org": Policy(min_interval=0)}
@@ -146,23 +146,27 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual((span["status"], span["error"]), ("error", "ArchiveMiss"))
 
     def test_settings_select_mode_and_reject_unknown_values(self):
-        with patch.dict(os.environ, {"RETT_HTTP_MODE": "off"}):
+        with patch.dict(os.environ, {"GENE_RESEARCH_HTTP_MODE": "off"}):
             self.assertIsNone(configured_archive())
         with patch.dict(
-            os.environ, {"RETT_HTTP_MODE": "replay", "RETT_ARCHIVE_DIR": str(self.root)}
+            os.environ,
+            {"GENE_RESEARCH_HTTP_MODE": "replay", "GENE_RESEARCH_ARCHIVE_DIR": str(self.root)},
         ):
             self.assertEqual(configured_archive().mode, "replay")
         with (
-            patch.dict(os.environ, {"RETT_HTTP_MODE": "sometimes"}),
-            self.assertRaisesRegex(ValueError, "RETT_HTTP_MODE"),
+            patch.dict(os.environ, {"GENE_RESEARCH_HTTP_MODE": "sometimes"}),
+            self.assertRaisesRegex(ValueError, "GENE_RESEARCH_HTTP_MODE"),
         ):
             configured_archive()
 
     def test_api_reports_replay_misses_as_unavailable_sources(self):
-        environment = {"RETT_HTTP_MODE": "replay", "RETT_ARCHIVE_DIR": str(self.root)}
+        environment = {
+            "GENE_RESEARCH_HTTP_MODE": "replay",
+            "GENE_RESEARCH_ARCHIVE_DIR": str(self.root),
+        }
         with (
             patch.dict(os.environ, environment),
-            patch("rett.api.database_url", return_value=None),
+            patch("gene_research.api.database_url", return_value=None),
             TestClient(app) as browser,
         ):
             response = browser.get("/api/literature", params={"q": "rett", "source": "pubmed"})

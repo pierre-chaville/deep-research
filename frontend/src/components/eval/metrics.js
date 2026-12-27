@@ -1,4 +1,4 @@
-// How evaluation checks and metrics (rett/evaluation.py) are described and compared.
+// How evaluation checks and metrics (gene_research/evaluation.py) are described and compared.
 import { formatCost, percent } from '../../labels.js'
 
 const rate = (value) => (value == null ? 'not applicable' : percent(value))

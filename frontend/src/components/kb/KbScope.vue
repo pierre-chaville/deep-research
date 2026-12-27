@@ -72,7 +72,7 @@ onMounted(load)
           </div>
         </div>
         <p v-if="!stats.embedded" class="mt-4 text-sm text-amber-900 dark:text-amber-200">
-          No passage is embedded with {{ stats.embedding_model }}, so semantic matching finds nothing yet. Run <code class="font-mono">python -m rett embed</code>.
+          No passage is embedded with {{ stats.embedding_model }}, so semantic matching finds nothing yet. Run <code class="font-mono">python -m gene_research embed</code>.
         </p>
       </template>
     </AsyncState>

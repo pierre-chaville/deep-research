@@ -1,4 +1,4 @@
-"""`python -m rett <command>`: operator commands for ingestion, extraction and the KB."""
+"""`python -m gene_research <command>`: operator commands for ingestion, extraction and the KB."""
 
 import argparse
 import json
@@ -18,6 +18,7 @@ from .database import (
     database_url,
     load_snapshot,
     migrate,
+    reject_renamed_settings,
     save_raw_responses,
     save_studies,
     setting,
@@ -33,7 +34,7 @@ MAX_INGEST = 200
 
 
 def embedding_model() -> str:
-    return setting("RETT_MODEL_EMBEDDING") or DEFAULT_EMBEDDING_MODEL
+    return setting("GENE_RESEARCH_MODEL_EMBEDDING") or DEFAULT_EMBEDDING_MODEL
 
 
 def require_database(parser: argparse.ArgumentParser) -> str:
@@ -78,7 +79,9 @@ def cmd_ingest(args, parser) -> None:
         save_studies(url, records)
         save_raw_responses(url, sources.gateway.archived)
     except psycopg.Error:
-        raise SystemExit("Could not save the records. Run `python -m rett migrate`.") from None
+        raise SystemExit(
+            "Could not save the records. Run `python -m gene_research migrate`."
+        ) from None
     by_source = {}
     for record in records:
         by_source[record.source] = by_source.get(record.source, 0) + 1
@@ -99,7 +102,9 @@ def cmd_embed(args, parser) -> None:
         except LLMError as error:
             raise SystemExit(str(error)) from None
         except psycopg.Error:
-            raise SystemExit("Could not store embeddings. Run `python -m rett migrate`.") from None
+            raise SystemExit(
+                "Could not store embeddings. Run `python -m gene_research migrate`."
+            ) from None
         finally:
             try:
                 save_raw_responses(url, llm.gateway.archived)
@@ -141,7 +146,7 @@ def cmd_kb_query(args, parser) -> None:
         hits = kb.query(url, args.text, vector, embedding_model(), filters, args.limit)
     except psycopg.Error:
         raise SystemExit(
-            "Could not query the knowledge base. Run `python -m rett migrate`."
+            "Could not query the knowledge base. Run `python -m gene_research migrate`."
         ) from None
     if args.json:
         print(json.dumps([asdict(hit) for hit in hits], ensure_ascii=False, indent=2))
@@ -180,7 +185,7 @@ def cmd_kb_compare(args, parser) -> None:
         parser.error(str(error))
     except psycopg.Error:
         raise SystemExit(
-            "Could not query the knowledge base. Run `python -m rett migrate`."
+            "Could not query the knowledge base. Run `python -m gene_research migrate`."
         ) from None
     print(kb.render_csv(matrix) if args.format == "csv" else kb.render_markdown(matrix), end="")
     if args.format != "csv":
@@ -216,7 +221,7 @@ def run_research(ws, parser, resume: bool) -> None:
         model = ChatOpenRouter(
             model=model_id,
             api_key=key,
-            app_title="Rett Research Assistant",
+            app_title="Genetic Disease Research Assistant",
             app_url="",
             # langchain-openrouter takes the timeout in milliseconds (SDK timeout_ms).
             timeout=180_000,
@@ -451,7 +456,7 @@ def cmd_watch_run(args, parser) -> None:
             results = runner.run_week(watch)
         except psycopg.Error:
             raise SystemExit(
-                "The watch could not read or write the database. Run `python -m rett migrate`; "
+                "The watch could not read or write the database. Run `python -m gene_research migrate`; "
                 "rerun the same week to resume."
             ) from None
         except ValueError as error:
@@ -473,9 +478,7 @@ def cmd_watch_run(args, parser) -> None:
                 ),
                 # Records new to the watch, including every record of a registry's first
                 # poll; the digest separates those.
-                "new_records": sum(
-                    len(poll.get("new", [])) for poll in polls.values()
-                ),
+                "new_records": sum(len(poll.get("new", [])) for poll in polls.values()),
                 "extraction": {
                     name: len(results["extract"][name])
                     for name in ("accepted", "quarantined", "failed", "overflow")
@@ -500,7 +503,9 @@ def cmd_watch_status(args, parser) -> None:
     try:
         runs, marks = store.runs(url), store.watermarks(url)
     except psycopg.Error:
-        raise SystemExit("Could not read the watch tables. Run `python -m rett migrate`.") from None
+        raise SystemExit(
+            "Could not read the watch tables. Run `python -m gene_research migrate`."
+        ) from None
     if not runs:
         print("No watch run yet.")
     for run in runs:
@@ -521,7 +526,7 @@ def add_budget_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="python -m rett", description=__doc__)
+    parser = argparse.ArgumentParser(prog="python -m gene_research", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
 
     migrate_parser = commands.add_parser("migrate", help="Apply the database migrations")
@@ -622,4 +627,8 @@ def main(argv: list[str] | None = None) -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")  # titles and quotes are often non-ASCII
     args = build_parser().parse_args(argv)
+    try:
+        reject_renamed_settings()
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
     args.handler(args, args.parser)  # usage errors name the subcommand that was run

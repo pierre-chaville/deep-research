@@ -65,7 +65,7 @@ onBeforeUnmount(() => clearTimeout(timer))
       <span v-else class="text-sm text-emerald-950/70 dark:text-emerald-100/70">Runs or resumes this week; may spend up to {{ formatCost(status.watch_worst_case_usd) }}.</span>
     </div>
     <ConfirmDialog :open="confirming" :title="`Run the watch for ${week}?`" :confirm-label="`Run the week (spends up to ${formatCost(status.watch_worst_case_usd)})`" :busy="busy" :error="error" @close="confirming = false" @confirm="start">
-      <p>The same steps as <code class="font-mono">python -m rett watch run</code>:</p>
+      <p>The same steps as <code class="font-mono">python -m gene_research watch run</code>:</p>
       <ul class="mt-2 list-disc space-y-1 pl-5">
         <li>Polls every configured source and saves new records to the main knowledge-base database.</li>
         <li>Refreshes the tracked ClinicalTrials.gov records and stores their typed changes.</li>

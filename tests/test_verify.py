@@ -1,6 +1,6 @@
 import unittest
 
-from rett.verify import QuoteNotFound, normalize, verify_quote
+from gene_research.verify import QuoteNotFound, normalize, verify_quote
 
 # Synthetic source text; no real study findings.
 TEXT = (

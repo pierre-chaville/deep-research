@@ -8,9 +8,9 @@ import httpx
 import psycopg
 from fastapi.testclient import TestClient
 
-from rett.api import app
-from rett.models import Evidence
-from rett.sources import Sources
+from gene_research.api import app
+from gene_research.models import Evidence
+from gene_research.sources import Sources
 
 QUERY = "Rett syndrome AND (communication OR eye gaze) AND adult"
 # Synthetic identifiers and payloads exercise the source contracts offline.
@@ -60,7 +60,7 @@ def setUpModule():
     # Keep archived responses from API tests out of the repository's data/raw.
     archive = tempfile.TemporaryDirectory()
     environment = patch.dict(
-        os.environ, {"RETT_ARCHIVE_DIR": archive.name, "RETT_HTTP_MODE": "live"}
+        os.environ, {"GENE_RESEARCH_ARCHIVE_DIR": archive.name, "GENE_RESEARCH_HTTP_MODE": "live"}
     )
     environment.start()
     unittest.addModuleCleanup(environment.stop)
@@ -70,15 +70,15 @@ def setUpModule():
 class LiteratureTests(unittest.TestCase):
     def test_extraction_endpoint_has_empty_and_database_error_states(self):
         params = {"study_url": "https://example.org/study"}
-        with TestClient(app) as browser, patch("rett.api.database_url", return_value=None):
+        with TestClient(app) as browser, patch("gene_research.api.database_url", return_value=None):
             response = browser.get("/api/literature/extraction", params=params)
         self.assertEqual(response.status_code, 200)
         self.assertIsNone(response.json())
 
         with (
             TestClient(app) as browser,
-            patch("rett.api.database_url", return_value="test-connection"),
-            patch("rett.api.latest_extraction", return_value={"schema": "invalid"}),
+            patch("gene_research.api.database_url", return_value="test-connection"),
+            patch("gene_research.api.latest_extraction", return_value={"schema": "invalid"}),
         ):
             response = browser.get("/api/literature/extraction", params=params)
         self.assertEqual(response.status_code, 503)
@@ -120,8 +120,8 @@ class LiteratureTests(unittest.TestCase):
         }
         with (
             TestClient(app) as browser,
-            patch("rett.api.database_url", return_value="test-connection"),
-            patch("rett.api.latest_extraction", return_value=row),
+            patch("gene_research.api.database_url", return_value="test-connection"),
+            patch("gene_research.api.latest_extraction", return_value=row),
         ):
             response = browser.get(
                 "/api/literature/extraction", params={"study_url": record["url"]}
@@ -139,8 +139,8 @@ class LiteratureTests(unittest.TestCase):
         )
         with (
             TestClient(app) as browser,
-            patch("rett.api.httpx.Client", return_value=upstream),
-            patch("rett.api.database_url", return_value=None),
+            patch("gene_research.api.httpx.Client", return_value=upstream),
+            patch("gene_research.api.database_url", return_value=None),
         ):
             response = browser.get("/api/literature", params={"q": QUERY})
         self.assertEqual(response.status_code, 200)
@@ -192,12 +192,12 @@ class LiteratureTests(unittest.TestCase):
         upstream = httpx.Client(transport=httpx.MockTransport(source_response))
         with (
             TestClient(app) as browser,
-            patch("rett.api.httpx.Client", return_value=upstream),
-            patch("rett.api.database_url", return_value="test-connection"),
-            patch("rett.api.save_studies") as save,
-            patch("rett.api.save_raw_responses") as save_raw,
+            patch("gene_research.api.httpx.Client", return_value=upstream),
+            patch("gene_research.api.database_url", return_value="test-connection"),
+            patch("gene_research.api.save_studies") as save,
+            patch("gene_research.api.save_raw_responses") as save_raw,
             patch(
-                "rett.api.urls_with_extractions",
+                "gene_research.api.urls_with_extractions",
                 return_value=["https://pubmed.ncbi.nlm.nih.gov/1/"],
             ) as availability,
         ):
@@ -217,11 +217,13 @@ class LiteratureTests(unittest.TestCase):
         upstream = httpx.Client(transport=httpx.MockTransport(source_response))
         with (
             TestClient(app) as browser,
-            patch("rett.api.httpx.Client", return_value=upstream),
-            patch("rett.api.database_url", return_value="test-connection"),
-            patch("rett.api.save_studies"),
-            patch("rett.api.save_raw_responses"),
-            patch("rett.api.urls_with_extractions", side_effect=psycopg.errors.UndefinedTable),
+            patch("gene_research.api.httpx.Client", return_value=upstream),
+            patch("gene_research.api.database_url", return_value="test-connection"),
+            patch("gene_research.api.save_studies"),
+            patch("gene_research.api.save_raw_responses"),
+            patch(
+                "gene_research.api.urls_with_extractions", side_effect=psycopg.errors.UndefinedTable
+            ),
         ):
             response = browser.get("/api/literature", params={"q": QUERY})
         self.assertEqual(response.status_code, 200)

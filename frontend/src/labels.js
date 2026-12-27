@@ -1,5 +1,5 @@
 // Display labels and formatting shared by the views. Values come from the backend's closed
-// vocabularies (rett/models.py, rett/agents/records.py); unknown values are shown as is.
+// vocabularies (gene_research/models.py, gene_research/agents/records.py); unknown values are shown as is.
 
 export const humanize = (value) => (typeof value === 'string' ? value.replaceAll('_', ' ') : value)
 
@@ -88,7 +88,7 @@ export function vocabularyLabel(dimension, value) {
   return humanize(value)
 }
 
-// Weekly watch (rett/watch/): week, source and materiality event statuses.
+// Weekly watch (gene_research/watch/): week, source and materiality event statuses.
 export const weekStatusLabels = {
   finished: 'Finished',
   failed: 'A step failed',

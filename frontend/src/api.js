@@ -28,7 +28,7 @@ export function getJson(path, fallback = 'The request failed.') {
 export function postJson(path, body = {}, fallback = 'The request failed.') {
   return request(
     path,
-    { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Rett-Request': '1' }, body: JSON.stringify(body) },
+    { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Gene-Research-Request': '1' }, body: JSON.stringify(body) },
     fallback,
   )
 }

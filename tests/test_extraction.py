@@ -3,7 +3,7 @@ import unittest
 
 import httpx
 
-from rett.extraction import (
+from gene_research.extraction import (
     MAX_REPAIRS,
     DraftExtraction,
     ExtractionError,
@@ -11,10 +11,10 @@ from rett.extraction import (
     ground,
     publication_status,
 )
-from rett.http import HttpGateway
-from rett.llm import LLMError, OpenRouter, Usage, usage_from
-from rett.models import SourceRecord
-from rett.passages import abstract_passages, full_text_passages, trial_passages
+from gene_research.http import HttpGateway
+from gene_research.llm import LLMError, OpenRouter, Usage, usage_from
+from gene_research.models import SourceRecord
+from gene_research.passages import abstract_passages, full_text_passages, trial_passages
 
 # These are synthetic records and findings for the adult communication benchmark.
 STUDY = SourceRecord(

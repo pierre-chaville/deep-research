@@ -7,7 +7,7 @@ Vue 3 with Vite 7, plain JavaScript (no TypeScript), Tailwind CSS v4 through `@t
 | Path | Holds |
 | --- | --- |
 | `src/App.vue`, `src/router.js` | Shell (navigation, theme) and routes; views are lazy-loaded |
-| `src/api.js` | `getJson` and `postJson`: the fetch helpers (relative `/api` URLs, `detail` messages; `postJson` sends the `X-Rett-Request` header writes require) |
+| `src/api.js` | `getJson` and `postJson`: the fetch helpers (relative `/api` URLs, `detail` messages; `postJson` sends the `X-Gene-Research-Request` header writes require) |
 | `src/labels.js` | Display labels for the backend vocabularies, identifier links, date and cost formatting |
 | `src/views/` | One component per route: `SearchView`, `RunsView`, `RunView`, `KbView`, `KbCompareView`, `StudyView`, `WatchView`, `WatchWeekView`, `EvalView`, `EvalResultView` |
 | `src/components/ui/` | Shared pieces: `AsyncState`, `Badge`, `EvidenceBadges`, `IdentifierLink`, `ModelText`, `QuoteBlock`, `NotReported`, `MeterBar`, `MarkdownView` |

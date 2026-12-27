@@ -28,7 +28,7 @@ export function useLaunch() {
 // Why a job cannot start now, or null.
 export function blockedReason(status) {
   if (!status) return 'Loading the launch settings…'
-  if (!status.enabled) return 'Starting jobs from the browser is off. Set RETT_WEB_LAUNCH=1 in .env and restart the API.'
+  if (!status.enabled) return 'Starting jobs from the browser is off. Set GENE_RESEARCH_WEB_LAUNCH=1 in .env and restart the API.'
   if (status.job?.running) return `The ${status.job.kind} job ${status.job.key} is still running.`
   if (status.spent_today_error) return status.spent_today_error
   return null

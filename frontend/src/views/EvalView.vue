@@ -54,7 +54,7 @@ const trendText = { better: '▲ better than the previous score', worse: '▼ wo
       No model judges pass or fail, and a scenario has no expected answer.
     </p>
     <p class="mt-2 text-sm text-emerald-950/70 dark:text-emerald-100/70">
-      Score a run with <code class="font-mono">python -m rett eval score &lt;run id&gt; --scenario &lt;name&gt;</code>, or run a scenario live with <code class="font-mono">python -m rett eval run --scenario &lt;name&gt;</code>.
+      Score a run with <code class="font-mono">python -m gene_research eval score &lt;run id&gt; --scenario &lt;name&gt;</code>, or run a scenario live with <code class="font-mono">python -m gene_research eval run --scenario &lt;name&gt;</code>.
     </p>
 
     <div class="mt-8">

@@ -11,6 +11,7 @@ from .database import (
     load_snapshot,
     quarantined_runs,
     recent_snapshots,
+    reject_renamed_settings,
     run_result,
     save_raw_responses,
     setting,
@@ -31,7 +32,9 @@ class SnapshotSkipped(Exception):
 
 def extraction_model() -> str:
     return (
-        setting("RETT_MODEL_EXTRACTION") or setting("OPENROUTER_MODEL") or DEFAULT_EXTRACTION_MODEL
+        setting("GENE_RESEARCH_MODEL_EXTRACTION")
+        or setting("OPENROUTER_MODEL")
+        or DEFAULT_EXTRACTION_MODEL
     )
 
 
@@ -81,7 +84,7 @@ def run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
         )
     except (psycopg.Error, ValueError):
         raise SystemExit(
-            "Could not read snapshots. Check the database and run rett.migrate."
+            "Could not read snapshots. Check the database and run gene_research.migrate."
         ) from None
 
     key = setting("OPENROUTER_API_KEY")
@@ -158,7 +161,7 @@ def extract_one(url, snapshot_id, sources, llm, model, args) -> RunSummary:
     except LLMError as error:
         raise SystemExit(str(error)) from None
     except psycopg.Error:
-        raise SystemExit("Could not save the extraction. Run rett.migrate.") from None
+        raise SystemExit("Could not save the extraction. Run gene_research.migrate.") from None
 
 
 def print_run(url: str, summary: RunSummary) -> None:
@@ -172,7 +175,12 @@ def print_run(url: str, summary: RunSummary) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Extract evidence from saved public sources.")
     add_arguments(parser)
-    run(parser.parse_args(), parser)
+    args = parser.parse_args()
+    try:
+        reject_renamed_settings()
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
+    run(args, parser)
 
 
 if __name__ == "__main__":

@@ -34,6 +34,17 @@ def setting(name: str) -> str | None:
     return (value or "").strip() or None
 
 
+def reject_renamed_settings() -> None:
+    """Raise if a setting still uses its old RETT_ name.
+
+    Ignoring it would silently restore a default, e.g. for a spending ceiling or HTTP mode.
+    """
+    names = {*os.environ, *dotenv_values(ROOT / ".env", interpolate=False)}
+    if old := sorted(name for name in names if name.startswith("RETT_")):
+        renamed = ", ".join(f"{name} -> GENE_RESEARCH_{name.removeprefix('RETT_')}" for name in old)
+        raise ValueError(f"Rename these settings in the environment or .env: {renamed}")
+
+
 def study_identifiers(study: SourceRecord) -> set[tuple[str, str]]:
     return {
         (kind, value.lower())

@@ -24,7 +24,7 @@ async function load() {
   scenarioChecks.value = null
   try {
     result.value = await getJson(`/api/eval/results/${encodeURIComponent(props.runId)}/${encodeURIComponent(props.scenario)}`, 'Could not load this score.')
-    document.title = `Evaluation ${props.scenario} · Rett Research Assistant`
+    document.title = `Evaluation ${props.scenario} · Genetic Disease Research Assistant`
     if (!result.value.expected) {
       const overview = await getJson('/api/eval', 'Could not load the scenario thresholds.')
       scenarioChecks.value = overview.scenarios.find((item) => item.name === props.scenario)?.checks ?? null

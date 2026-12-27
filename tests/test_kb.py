@@ -10,15 +10,15 @@ import psycopg
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
-from rett import kb
-from rett.cli import build_parser
-from rett.database import migrate, recent_snapshots, save_extraction_run, save_studies
-from rett.embeddings import MAX_EMBED_CHARACTERS, embed_pending, embedding_input
-from rett.http import HttpGateway
-from rett.llm import OpenRouter
-from rett.models import SourceRecord, StudyExtraction
-from rett.passages import abstract_passages
-from rett.pipeline import ingest
+from gene_research import kb
+from gene_research.cli import build_parser
+from gene_research.database import migrate, recent_snapshots, save_extraction_run, save_studies
+from gene_research.embeddings import MAX_EMBED_CHARACTERS, embed_pending, embedding_input
+from gene_research.http import HttpGateway
+from gene_research.llm import OpenRouter
+from gene_research.models import SourceRecord, StudyExtraction
+from gene_research.passages import abstract_passages
+from gene_research.pipeline import ingest
 
 
 class KnowledgeBaseUnitTests(unittest.TestCase):
@@ -74,11 +74,13 @@ class KnowledgeBaseUnitTests(unittest.TestCase):
         self.assertEqual((args.pending, args.max_cost, args.limit), (True, 0.2, 10))
 
 
-@unittest.skipUnless(os.getenv("RETT_TEST_DATABASE_URL"), "requires PostgreSQL with pgvector")
+@unittest.skipUnless(
+    os.getenv("GENE_RESEARCH_TEST_DATABASE_URL"), "requires PostgreSQL with pgvector"
+)
 class KnowledgeBaseDatabaseTests(unittest.TestCase):
     def setUp(self):
-        base_url = os.environ["RETT_TEST_DATABASE_URL"]
-        schema = f"rett_test_{uuid4().hex}"
+        base_url = os.environ["GENE_RESEARCH_TEST_DATABASE_URL"]
+        schema = f"gene_research_test_{uuid4().hex}"
         with psycopg.connect(base_url, autocommit=True) as conn:
             conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
         self.addCleanup(self.drop_schema, base_url, schema)

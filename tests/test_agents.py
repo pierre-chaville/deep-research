@@ -15,15 +15,15 @@ from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 from langchain_core.tools import ToolException
 
-from rett import evaluation
-from rett.agents import orchestrator
-from rett.agents.budget import BudgetExhausted, BudgetGuard, BudgetLimits
-from rett.agents.records import Plan, SubQuestion
-from rett.agents.report import check_report, fallback_report
-from rett.agents.tools import RunContext, build_tools
-from rett.agents.workspace import Workspace
-from rett.models import CitationEdge, CitationResult, SourceRecord, WorkRef
-from rett.pipeline import describe_error
+from gene_research import evaluation
+from gene_research.agents import orchestrator
+from gene_research.agents.budget import BudgetExhausted, BudgetGuard, BudgetLimits
+from gene_research.agents.records import Plan, SubQuestion
+from gene_research.agents.report import check_report, fallback_report
+from gene_research.agents.tools import RunContext, build_tools
+from gene_research.agents.workspace import Workspace
+from gene_research.models import CitationEdge, CitationResult, SourceRecord, WorkRef
+from gene_research.pipeline import describe_error
 
 ADULT = SourceRecord(
     title="Synthetic eye-gaze communication study in adult women with Rett syndrome",
@@ -49,7 +49,7 @@ class StubGateway:
 
 
 class StubSources:
-    """Synthetic stand-in for rett.sources.Sources."""
+    """Synthetic stand-in for gene_research.sources.Sources."""
 
     def __init__(self):
         self.gateway = StubGateway()
@@ -346,8 +346,8 @@ class EndToEndTests(unittest.TestCase):
         ctx = make_context(Path(tmp.name))
         ws = ctx.workspace
         # Passage IDs are deterministic, so the script can name them.
-        from rett.agents.tools import stored_passages
-        from rett.passages import abstract_passages
+        from gene_research.agents.tools import stored_passages
+        from gene_research.passages import abstract_passages
 
         adult_passage = stored_passages("PMID:1", abstract_passages(ADULT))[0]["id"]
         q1 = {"id": "Q1", "question": "Communication interventions in adult women"}

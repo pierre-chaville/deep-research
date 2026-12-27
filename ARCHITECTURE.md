@@ -1,6 +1,6 @@
-# Project Specification: Rett Research Assistant
+# Project Specification: Genetic Disease Research Assistant
 
-Build **Rett Research Assistant**, a hybrid scientific research system dedicated to Rett syndrome combining:
+Build **Genetic Disease Research Assistant**, a hybrid scientific research system for genetic diseases, starting with Rett syndrome, combining:
 1. A **true Deep Agent** for open-ended, multi-hop bibliographic literature reviews (Module A).
 2. A **deterministic, schema-enforced ETL pipeline** for the evolving structured knowledge base (Module B).
 3. A **deterministic scheduled weekly batch pipeline** with **conditional Deep Agent escalation** for high-impact discoveries (Module C).

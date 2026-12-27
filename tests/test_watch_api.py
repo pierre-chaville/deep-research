@@ -12,9 +12,9 @@ from unittest import mock
 import test_watch  # a module import, so its test classes are not collected twice
 from fastapi.testclient import TestClient
 
-from rett import api
-from rett.watch import runner
-from rett.watch.runner import run_week
+from gene_research import api
+from gene_research.watch import runner
+from gene_research.watch.runner import run_week
 
 
 class WatchApiWithoutDatabaseTests(unittest.TestCase):
@@ -28,7 +28,9 @@ class WatchApiWithoutDatabaseTests(unittest.TestCase):
             self.assertEqual(client.get("/api/watch/events?status=done").status_code, 422)
 
 
-@unittest.skipUnless(os.getenv("RETT_TEST_DATABASE_URL"), "requires PostgreSQL with pgvector")
+@unittest.skipUnless(
+    os.getenv("GENE_RESEARCH_TEST_DATABASE_URL"), "requires PostgreSQL with pgvector"
+)
 class WatchApiDatabaseTests(unittest.TestCase):
     setUp_replay = test_watch.TwoWeekReplayTests.setUp
     drop_schema = staticmethod(test_watch.TwoWeekReplayTests.drop_schema)

@@ -18,19 +18,19 @@ import psycopg
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
-from rett.database import migrate, save_studies
-from rett.http import HttpGateway
-from rett.sources import Sources, europepmc, pubmed
-from rett.sources.trials import parse_study
-from rett.watch import digest, store
-from rett.watch.rules import (
+from gene_research.database import migrate, save_studies
+from gene_research.http import HttpGateway
+from gene_research.sources import Sources, europepmc, pubmed
+from gene_research.sources.trials import parse_study
+from gene_research.watch import digest, store
+from gene_research.watch.rules import (
     EscalationLimits,
     evaluate,
     load_rules,
     relate,
     significance_class,
 )
-from rett.watch.runner import (
+from gene_research.watch.runner import (
     EscalationResult,
     Watch,
     WatchConfig,
@@ -38,7 +38,7 @@ from rett.watch.runner import (
     run_week,
     week_bounds,
 )
-from rett.watch.trial_diff import content_hash, diff, tracked_fields
+from gene_research.watch.trial_diff import content_hash, diff, tracked_fields
 
 
 def trial_row(**status) -> dict:
@@ -406,11 +406,13 @@ class SyntheticRegistry:
         return httpx.Response(500, text=f"unexpected request {request.url}")
 
 
-@unittest.skipUnless(os.getenv("RETT_TEST_DATABASE_URL"), "requires PostgreSQL with pgvector")
+@unittest.skipUnless(
+    os.getenv("GENE_RESEARCH_TEST_DATABASE_URL"), "requires PostgreSQL with pgvector"
+)
 class TwoWeekReplayTests(unittest.TestCase):
     def setUp(self):
-        base_url = os.environ["RETT_TEST_DATABASE_URL"]
-        schema = f"rett_test_{uuid4().hex}"
+        base_url = os.environ["GENE_RESEARCH_TEST_DATABASE_URL"]
+        schema = f"gene_research_test_{uuid4().hex}"
         with psycopg.connect(base_url, autocommit=True) as conn:
             conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
         self.addCleanup(self.drop_schema, base_url, schema)

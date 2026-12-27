@@ -22,8 +22,8 @@ DEFAULT_SUBAGENT_MODEL = "openai/gpt-6-luna"
 def research_models() -> dict[str, str]:
     """Research agent models: orchestrator and critic, then the other sub-agents."""
     return {
-        "orchestrator": setting("RETT_MODEL_ORCHESTRATOR") or DEFAULT_ORCHESTRATOR_MODEL,
-        "subagent": setting("RETT_MODEL_SUBAGENT") or DEFAULT_SUBAGENT_MODEL,
+        "orchestrator": setting("GENE_RESEARCH_MODEL_ORCHESTRATOR") or DEFAULT_ORCHESTRATOR_MODEL,
+        "subagent": setting("GENE_RESEARCH_MODEL_SUBAGENT") or DEFAULT_SUBAGENT_MODEL,
     }
 # OpenRouter forwards `dimensions` for gemini-embedding-001 (checked 2026-12-23), so vectors
 # fit a pgvector HNSW index on vector(1536).

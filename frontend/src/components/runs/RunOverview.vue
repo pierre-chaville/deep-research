@@ -70,7 +70,7 @@ const metricLabels = {
 
     <section class="rounded-xl border border-emerald-950/15 bg-white p-5 lg:col-span-2 dark:border-emerald-100/20 dark:bg-[#182720]" aria-labelledby="run-eval">
       <h2 id="run-eval" class="font-serif text-2xl">Evaluation</h2>
-      <p v-if="!detail.evaluations.length" class="mt-2 text-sm">This run has not been scored. Score it with <code class="font-mono">python -m rett eval score {{ detail.summary.run_id }} --scenario &lt;name&gt;</code>.</p>
+      <p v-if="!detail.evaluations.length" class="mt-2 text-sm">This run has not been scored. Score it with <code class="font-mono">python -m gene_research eval score {{ detail.summary.run_id }} --scenario &lt;name&gt;</code>.</p>
       <div v-for="score in detail.evaluations" :key="score.scenario" class="mt-3">
         <p class="flex flex-wrap items-center gap-2">
           <RouterLink :to="`/eval/${detail.summary.run_id}/${score.scenario}`" class="font-semibold underline underline-offset-4">Scenario {{ score.scenario }}</RouterLink>

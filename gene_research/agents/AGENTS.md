@@ -1,14 +1,14 @@
-# Research agent (`rett/agents/`, Module A)
+# Research agent (`gene_research/agents/`, Module A)
 
 A LangChain Deep Agent (`deepagents` on LangGraph) that runs a multi-hop literature investigation in waves and writes a checked report. Read [../AGENTS.md](../AGENTS.md) first; its integrity, extraction and source rules apply here too. Design background: [ARCHITECTURE_PROPOSAL.md §8](../../ARCHITECTURE_PROPOSAL.md).
 
 ## Entry points
 
-- `python -m rett research start "<question>" [--max-cost 5] [--max-minutes 45] [--max-api-calls 600] [--max-depth 3] [--max-spawns 24] [--no-analogist]`
-- `python -m rett research resume RUN_ID`: rebuilds the agent and continues from the run files.
-- `python -m rett research status [RUN_ID]`
-- `python -m rett eval score RUN_ID --scenario adult-communication` and `eval run --scenario …` (`rett/evaluation.py`, scenarios in `eval/scenarios/`, scores in the git-ignored `eval/results/`).
-- Escalation runs from the weekly watch (`python -m rett watch run`) call `orchestrator.start(..., seed_sub_questions=..., seeded_by=...)`: the plan starts at version 1 with the rule's sub-questions, the seed is recorded as a plan revision, and `run.json` names `seeded_by`.
+- `python -m gene_research research start "<question>" [--max-cost 5] [--max-minutes 45] [--max-api-calls 600] [--max-depth 3] [--max-spawns 24] [--no-analogist]`
+- `python -m gene_research research resume RUN_ID`: rebuilds the agent and continues from the run files.
+- `python -m gene_research research status [RUN_ID]`
+- `python -m gene_research eval score RUN_ID --scenario adult-communication` and `eval run --scenario …` (`gene_research/evaluation.py`, scenarios in `eval/scenarios/`, scores in the git-ignored `eval/results/`).
+- Escalation runs from the weekly watch (`python -m gene_research watch run`) call `orchestrator.start(..., seed_sub_questions=..., seeded_by=...)`: the plan starts at version 1 with the rule's sub-questions, the seed is recorded as a plan revision, and `run.json` names `seeded_by`.
 - In code: `orchestrator.start(...)` creates the workspace, `orchestrator.run(ws, sources, orchestrator_model, subagent_model, resume)` runs it and always leaves a `report.md`.
 
 ## Modules
@@ -29,8 +29,8 @@ A LangChain Deep Agent (`deepagents` on LangGraph) that runs a multi-hop literat
 
 | Agent | Model (setting) | Tools | Returns |
 | --- | --- | --- | --- |
-| orchestrator | `RETT_MODEL_ORCHESTRATOR` (`openai/gpt-6.2-sol`) | `plan_read`, `plan_revise`, `ledger_read`, `score_frontier`, `end_wave`, `write_report`, `task` | the report |
-| `citation-explorer` | `RETT_MODEL_SUBAGENT` (`openai/gpt-6-luna`) | `search_literature`, `expand_citations`, `score_frontier`, `plan_read` | `ExplorationReport` |
+| orchestrator | `GENE_RESEARCH_MODEL_ORCHESTRATOR` (`openai/gpt-6.2-sol`) | `plan_read`, `plan_revise`, `ledger_read`, `score_frontier`, `end_wave`, `write_report`, `task` | the report |
+| `citation-explorer` | `GENE_RESEARCH_MODEL_SUBAGENT` (`openai/gpt-6-luna`) | `search_literature`, `expand_citations`, `score_frontier`, `plan_read` | `ExplorationReport` |
 | `deep-reader` | subagent | `search_literature`, `get_passages`, `fetch_full_text`, `record_evidence`, `ledger_read`, `plan_read` | `ReadingReport` |
 | `critic` | orchestrator model (D2) | `search_literature`, `expand_citations`, `get_passages`, `record_evidence`, `ledger_read`, `record_check`, `plan_read` | `CritiqueReport` |
 | `cross-disease-analogist` (unless `--no-analogist`) | subagent | `search_literature`, `expand_citations`, `get_passages`, `record_evidence`, `plan_read` | `AnalogyReport` |
@@ -72,12 +72,12 @@ Resume rebuilds the agent and sends the plan and the last wave metrics; it does 
 ## Evaluation and tests
 
 - `tests/test_agents.py`: tool contracts, budgets, report check, a scripted end-to-end run (`ScriptedModel` replays tool calls for the orchestrator and sub-agents in call order, with `StubSources`), the hard-stop fallback, and the replay evaluation, including a tampered passage that must count as fabrication. All fixtures are synthetic.
-- `rett/evaluation.py` scores property checks only (traceability, quote re-verification, fabrication rate, coverage, contradiction surfacing, cost, stop reason). No LLM judges pass or fail.
+- `gene_research/evaluation.py` scores property checks only (traceability, quote re-verification, fabrication rate, coverage, contradiction surfacing, cost, stop reason). No LLM judges pass or fail.
 - Before changing deepagents usage, check the installed version's docstrings (`create_deep_agent`, `SubAgent`, `FilesystemPermission`, `register_harness_profile`) or the official docs; the API moves quickly. Pins are in `requirements.txt`.
 
 ## Limits
 
 - Agent LLM calls go through `langchain-openrouter`, not `HttpGateway`, so they are not in the raw archive and cannot be replayed from it; source calls are. Tests use the scripted model instead.
 - Evidence labels (basis, design, domain, direction) are the recording agent's classification of a verified quote.
-- The agent does not run Module B extraction. `ingest_candidates.json` lists identifiers to ingest and extract with `python -m rett ingest` / `extract`.
+- The agent does not run Module B extraction. `ingest_candidates.json` lists identifiers to ingest and extract with `python -m gene_research ingest` / `extract`.
 - No identifiable patient data may enter a run: tools only reach public sources.

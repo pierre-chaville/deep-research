@@ -1,6 +1,6 @@
 # Frontend plan: exploring the project's results
 
-The web app grows from a literature search page into the place to understand and explore what the project produces: research runs (Module A), the knowledge base (Module B), the weekly watch (Module C) and evaluations. This plan sets the order, the views and the endpoints. Implementation rules are in [frontend/AGENTS.md](frontend/AGENTS.md) and [rett/AGENTS.md](rett/AGENTS.md).
+The web app grows from a literature search page into the place to understand and explore what the project produces: research runs (Module A), the knowledge base (Module B), the weekly watch (Module C) and evaluations. This plan sets the order, the views and the endpoints. Implementation rules are in [frontend/AGENTS.md](frontend/AGENTS.md) and [gene_research/AGENTS.md](gene_research/AGENTS.md).
 
 ## Decisions (December 2026)
 
@@ -36,7 +36,7 @@ Router and navigation, `api.js` (`getJson`), `labels.js`, and the shared compone
   - Citations: the graph (read, expanded, search results, citation-only works; works with verified evidence ringed), a node panel and a "most connected works" table as the accessible alternative.
   - Report: rendered Markdown, labelled model-written, with `[E12]` markers linking to the ledger.
 - A run in progress is re-read every 5 seconds.
-- Backend: `rett/agents/browse.py`, `GET /api/runs`, `/api/runs/{id}`, `/api/runs/{id}/report`, `/api/runs/{id}/graph`; `TaskGuard` writes `spawns.jsonl`.
+- Backend: `gene_research/agents/browse.py`, `GET /api/runs`, `/api/runs/{id}`, `/api/runs/{id}/report`, `/api/runs/{id}/graph`; `TaskGuard` writes `spawns.jsonl`.
 
 ## Phase 2: knowledge base (done)
 
@@ -70,12 +70,12 @@ Views: `/eval` (scenarios with their checks; every score, newest first, with tre
 
 ## Phase 5: launching from the browser (done)
 
-Decisions (December 2026): $5 per run and $10 per day by default, one job at a time, off unless `RETT_WEB_LAUNCH=1`, and a full watch week can be run from the browser.
+Decisions (December 2026): $5 per run and $10 per day by default, one job at a time, off unless `GENE_RESEARCH_WEB_LAUNCH=1`, and a full watch week can be run from the browser.
 
-- The API creates the run folder, then starts `python -m rett research launch <id>` (or `research resume`, `watch run --week`) as a separate process; its output goes to `process.log` in the run's or week's folder. `rett/jobs.py` holds the launcher and the job this API started; only that job can be stopped.
-- Ceilings are enforced by the server: a run's cost budget at most `RETT_WEB_MAX_COST_USD`; today's spend (runs started today, escalations included, plus watch extraction) plus the job's worst case at most `RETT_WEB_DAILY_COST_USD`. The worst case is the budget plus the 10 % overrun before the hard stop.
+- The API creates the run folder, then starts `python -m gene_research research launch <id>` (or `research resume`, `watch run --week`) as a separate process; its output goes to `process.log` in the run's or week's folder. `gene_research/jobs.py` holds the launcher and the job this API started; only that job can be stopped.
+- Ceilings are enforced by the server: a run's cost budget at most `GENE_RESEARCH_WEB_MAX_COST_USD`; today's spend (runs started today, escalations included, plus watch extraction) plus the job's worst case at most `GENE_RESEARCH_WEB_DAILY_COST_USD`. The worst case is the budget plus the 10 % overrun before the hard stop.
 - The cost shown is the worst case and the actual cost of finished runs, never a prediction. A dialog confirms each start, listing the limits, models and outside services, with a warning not to include patient details.
-- Writes are accepted only from this computer and only with the `X-Rett-Request` header (a foreign site cannot send it without a CORS preflight, which the API does not answer). Scoring a run (`/api/eval/score`) is local and free, so it needs the header but not the flag.
+- Writes are accepted only from this computer and only with the `X-Gene-Research-Request` header (a foreign site cannot send it without a CORS preflight, which the API does not answer). Scoring a run (`/api/eval/score`) is local and free, so it needs the header but not the flag.
 - Views: `/runs/new`; Resume, Stop and the process log on a run's page; Run week on `/watch`; Score this run on a run's overview.
 - Endpoints: `GET /api/launch`, `POST /api/launch/research`, `POST /api/launch/research/{run_id}/resume`, `POST /api/launch/watch`, `POST /api/launch/stop`, `POST /api/eval/score`, `GET /api/runs/{run_id}/log`, `GET /api/watch/weeks/{week}/log`.
 

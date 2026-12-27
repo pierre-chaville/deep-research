@@ -1,4 +1,4 @@
--- Index of raw responses archived on disk (see rett/archive.py). Bodies stay on disk.
+-- Index of raw responses archived on disk (see gene_research/archive.py). Bodies stay on disk.
 CREATE TABLE IF NOT EXISTS raw_response (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     request_key text NOT NULL,

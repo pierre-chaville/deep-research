@@ -1,9 +1,13 @@
 import psycopg
 
-from .database import database_url, migrate
+from .database import database_url, migrate, reject_renamed_settings
 
 
 def main() -> None:
+    try:
+        reject_renamed_settings()
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
     url = database_url()
     if not url:
         raise SystemExit("Set DATABASE_URL in the environment or repository .env first.")

@@ -16,11 +16,11 @@ from unittest import mock
 from fastapi.testclient import TestClient
 from test_runs_api import RUN_ID, SEARCH, make_run
 
-from rett import api, evaluation, jobs
-from rett.agents import browse
-from rett.watch import runner
+from gene_research import api, evaluation, jobs
+from gene_research.agents import browse
+from gene_research.watch import runner
 
-HEADERS = {"X-Rett-Request": "1"}
+HEADERS = {"X-Gene-Research-Request": "1"}
 LIMITS = {
     "max_minutes": 10,
     "max_cost_usd": 2.0,
@@ -66,10 +66,10 @@ class LaunchApiTests(unittest.TestCase):
             'name = "synthetic"\nquestion = "Synthetic?"\n\n[checks]\nmin_ledger_entries = 1\n'
         )
         env = {
-            "RETT_WEB_LAUNCH": "1",
+            "GENE_RESEARCH_WEB_LAUNCH": "1",
             "OPENROUTER_API_KEY": "synthetic-key",
-            "RETT_WEB_MAX_COST_USD": "5",
-            "RETT_WEB_DAILY_COST_USD": "10",
+            "GENE_RESEARCH_WEB_MAX_COST_USD": "5",
+            "GENE_RESEARCH_WEB_DAILY_COST_USD": "10",
         }
         for patcher in (
             mock.patch.dict(os.environ, env),
@@ -100,11 +100,11 @@ class LaunchApiTests(unittest.TestCase):
         return self.client.post("/api/launch/research", json=payload, headers=HEADERS)
 
     def test_off_by_default_local_only_and_header_required(self):
-        with mock.patch.dict(os.environ, {"RETT_WEB_LAUNCH": ""}):
+        with mock.patch.dict(os.environ, {"GENE_RESEARCH_WEB_LAUNCH": ""}):
             response = self.start()
             self.assertFalse(self.client.get("/api/launch").json()["enabled"])
         self.assertEqual(response.status_code, 403)
-        self.assertIn("RETT_WEB_LAUNCH=1", response.json()["detail"])
+        self.assertIn("GENE_RESEARCH_WEB_LAUNCH=1", response.json()["detail"])
         self.assertTrue(self.client.get("/api/launch").json()["enabled"])
         self.assertEqual(
             self.client.post(
@@ -166,7 +166,7 @@ class LaunchApiTests(unittest.TestCase):
 
     def test_score_a_finished_run_without_the_launch_flag(self):
         self.finished_run(0.5)
-        with mock.patch.dict(os.environ, {"RETT_WEB_LAUNCH": ""}):
+        with mock.patch.dict(os.environ, {"GENE_RESEARCH_WEB_LAUNCH": ""}):
             response = self.client.post(
                 "/api/eval/score", json={"run_id": RUN_ID, "scenario": "synthetic"}, headers=HEADERS
             )

@@ -38,11 +38,11 @@ onMounted(() => {
     <h1 class="font-serif text-5xl tracking-tight">Research runs</h1>
     <p class="mt-4 max-w-2xl text-lg text-emerald-950/75 dark:text-emerald-100/80">
       Multi-step investigations by the research agent: its plan, the sub-agents it launched, the evidence they verified, the critic's checks and the final report.
-      Start one here, or with <code class="font-mono text-base">python -m rett research start "&lt;question&gt;"</code>.
+      Start one here, or with <code class="font-mono text-base">python -m gene_research research start "&lt;question&gt;"</code>.
     </p>
     <p class="mt-5">
       <RouterLink to="/runs/new" class="inline-block rounded-lg bg-[#245240] px-5 py-2.5 font-semibold text-white hover:bg-[#1b3f31]">Start a research run</RouterLink>
-      <span v-if="launch && !launch.enabled" class="ml-3 text-sm text-emerald-950/70 dark:text-emerald-100/70">Off until RETT_WEB_LAUNCH=1 is set in .env.</span>
+      <span v-if="launch && !launch.enabled" class="ml-3 text-sm text-emerald-950/70 dark:text-emerald-100/70">Off until GENE_RESEARCH_WEB_LAUNCH=1 is set in .env.</span>
     </p>
     <div v-if="launch?.job" class="mt-6"><JobPanel :job="launch.job" :kinds="['research', 'resume']" @changed="refreshLaunch(); load()" /></div>
     <div class="mt-8">

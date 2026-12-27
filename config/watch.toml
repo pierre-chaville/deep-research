@@ -1,7 +1,7 @@
 # Weekly watch (Module C) settings. Rules live in config/materiality.toml.
 
 # Literature query for PubMed; bioRxiv and medRxiv are filtered locally on
-# "Rett" / "MECP2" (rett.sources.biorxiv.RELEVANT).
+# "Rett" / "MECP2" (gene_research.sources.biorxiv.RELEVANT).
 query = '"Rett syndrome" OR MECP2'
 # Europe PMC searches full text by default, which matches papers that only mention Rett
 # syndrome in passing; restrict it to titles and abstracts.

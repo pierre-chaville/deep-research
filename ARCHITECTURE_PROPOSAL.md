@@ -1,4 +1,4 @@
-# Rett Research Assistant: architecture proposal
+# Genetic Disease Research Assistant: architecture proposal
 
 Status: **approved, decisions recorded 2026-12-20** (see §14). It answers step 1 ("Architecture Proposal First") of [ARCHITECTURE.md](ARCHITECTURE.md).
 
@@ -8,12 +8,12 @@ Status: **approved, decisions recorded 2026-12-20** (see §14). It answers step 
 
 | Asset | Where | Keep because |
 | --- | --- | --- |
-| Strict Pydantic base (`Record`, `extra="forbid"`, `strict=True`), `Evidence.verify`, `None` for missing values | `rett/models.py` | Already meets the "no invented values" rule |
-| Shared HTTP gateway with per-host spacing, bounded retries, `Retry-After` | `Sources.get` in `rett/sources.py` | Becomes the single rate-limited and cached gateway |
-| PubMed, Europe PMC (search, citations, OA XML) and ClinicalTrials.gov v2 connectors | `rett/sources.py` | Working parsers with tests |
-| PostgreSQL + pgvector, identifier reconciliation, snapshot dedup on content hash, advisory write lock | `rett/database.py`, `migrations/001` | A sound base for the knowledge base (KB) |
-| Excerpt-grounded extraction: the LLM returns locator + quote per field, and local code verifies and builds the record | `rett/extraction.py`, `rett/passages.py` | The right pattern for Module B: the model selects text, code decides |
-| Per-source failure reporting (`unavailable_sources`) | `rett/api.py` | The same contract extends to coverage gaps in runs and digests |
+| Strict Pydantic base (`Record`, `extra="forbid"`, `strict=True`), `Evidence.verify`, `None` for missing values | `gene_research/models.py` | Already meets the "no invented values" rule |
+| Shared HTTP gateway with per-host spacing, bounded retries, `Retry-After` | `Sources.get` in `gene_research/sources.py` | Becomes the single rate-limited and cached gateway |
+| PubMed, Europe PMC (search, citations, OA XML) and ClinicalTrials.gov v2 connectors | `gene_research/sources.py` | Working parsers with tests |
+| PostgreSQL + pgvector, identifier reconciliation, snapshot dedup on content hash, advisory write lock | `gene_research/database.py`, `migrations/001` | A sound base for the knowledge base (KB) |
+| Excerpt-grounded extraction: the LLM returns locator + quote per field, and local code verifies and builds the record | `gene_research/extraction.py`, `gene_research/passages.py` | The right pattern for Module B: the model selects text, code decides |
+| Per-source failure reporting (`unavailable_sources`) | `gene_research/api.py` | The same contract extends to coverage gaps in runs and digests |
 
 ### 1.2 Why the previous proposal is not satisfying
 
@@ -43,7 +43,7 @@ The old document also planned UI first. The new spec plans CLI first. The Vue ap
 The layout evolves from the current tree. Existing modules keep their names until a dedicated refactor commit moves them.
 
 ```
-rett/
+gene_research/
   models.py            Record schemas: existing + SourceRecord / StudyExtraction split, enums
   http.py              HttpGateway (from Sources.get): per-source policy, archive/cache, trace hook
   archive.py           Content-addressed raw-response store + cache modes (live/record/replay)
@@ -58,10 +58,10 @@ rett/
   telemetry.py         Tracer (JSONL spans), token/cost accounting, BudgetGuard counters
   pipeline/            Module B jobs: ingest.py, extract_jobs.py, embed.py
   watch/               Module C: dag.py, watermarks.py, trial_diff.py, materiality.py, digest.py
-  agents/              Module A (own AGENTS.md, per rett/AGENTS.md)
+  agents/              Module A (own AGENTS.md, per gene_research/AGENTS.md)
     orchestrator.py  subagents.py  tools.py  workspace.py  plan.py  saturation.py  budget.py  report.py
   api.py               FastAPI read endpoints (existing)
-  cli.py / __main__.py `python -m rett <command>`
+  cli.py / __main__.py `python -m gene_research <command>`
 eval/
   scenarios/*.toml     Benchmark questions + property checks (no expected "answers")
   fixtures/            Synthetic archived responses and recorded LLM responses
@@ -111,7 +111,7 @@ Per AGENTS.md, the frontend fields that read `Study` are updated in the same cha
 - **Per-source policy:** requests per second, concurrency 1, timeout, max retries and `Retry-After` cap. NCBI: 3/s, or 10/s with `NCBI_API_KEY`. OpenAlex: 10 requests/s and a small daily budget without a key; an optional free `OPENALEX_API_KEY` raises the budget and is required for cursor paging past the first page (its current docs no longer describe the `mailto` polite pool). Org sites: ≤1 request every 5 s and `robots.txt` honored.
 - **Cache modes:** `live` (fetch and archive), `read-through` (serve from the archive within a TTL; the development default), and `replay` (archive only, a miss is an error; used by tests and evals). Watermarked watch polls always run `live`.
 - **Trace:** every call emits a span with source, status, latency, bytes and `cache_hit`, and increments the API-call budget counter.
-- **Errors:** the typed exceptions list in `rett/AGENTS.md` stays. A failed source becomes a coverage gap, never an empty result.
+- **Errors:** the typed exceptions list in `gene_research/AGENTS.md` stays. A failed source becomes a coverage gap, never an empty result.
 
 ### 5.2 Connectors
 
@@ -127,7 +127,7 @@ Each connector is a fetch function plus a pure `parse(raw) -> list[SourceRecord]
 | bioRxiv / medRxiv | `details/{server}/{from}/{to}/{cursor}` filtered by category and Rett terms | posted-date window | Versions kept; published-DOI link reconciles preprint and paper |
 | RSRT | Sitemap as change feed (`lastmod`) for news, press releases and the cures roadmap; article HTML reduced to text | sitemap `lastmod` + content hash | Scraping approved *(D7)*; ≤1 request / 5 s |
 | IRSF | WordPress REST API: posts (with text), research projects and trial listings (title, dates, categories only) | `modified_after` + content hash | Stored as `org_update`, never as evidence *(D7)* |
-| IRSF Natural History Study | `rett import irsf-nhs <file>`: local import only | file hash | Separate schema, access-controlled, no LLM, no external calls |
+| IRSF Natural History Study | `gene_research import irsf-nhs <file>`: local import only | file hash | Separate schema, access-controlled, no LLM, no external calls |
 
 ## 6. Module B: deterministic extraction pipeline
 
@@ -140,16 +140,16 @@ ingest(ids|query) -> archive raw -> parse SourceRecord -> reconcile identity
   -> build StudyExtraction (code, not model) -> upsert typed tables -> embed passages + verified quotes
 ```
 
-- **Versioning.** `SCHEMA_VERSION` (bumped when `StudyExtraction` changes) and `PROMPT_VERSION` are stored on `extraction_run` together with model ID, `source_text_sha256`, timestamps, token counts, cost, attempts and status. `rett extract --reextract --schema-version N` re-runs stale extractions. Old rows are kept, and "current" means the latest accepted run for each snapshot.
+- **Versioning.** `SCHEMA_VERSION` (bumped when `StudyExtraction` changes) and `PROMPT_VERSION` are stored on `extraction_run` together with model ID, `source_text_sha256`, timestamps, token counts, cost, attempts and status. `gene_research extract --reextract --schema-version N` re-runs stale extractions. Old rows are kept, and "current" means the latest accepted run for each snapshot.
 - **Quote verifier (`verify.py`).** Exact substring first. Then a normalized match: NFKC, collapsed whitespace, unified quotes, dashes and ligatures, and hyphenation removed at line breaks. The status is stored, and normalized matches map back to original offsets. `Evidence.verify` delegates to it.
 - **Field confidence** is deterministic, never self-reported by the LLM: `verified_exact` > `verified_normalized` > `structured_field` > absent.
-- **Quarantine.** The raw LLM output, validation errors and reason are stored. `rett kb quarantine list|retry` exposes them. Nothing quarantined is visible to KB queries or agents.
+- **Quarantine.** The raw LLM output, validation errors and reason are stored. `gene_research kb quarantine list|retry` exposes them. Nothing quarantined is visible to KB queries or agents.
 - **Hybrid query (`kb.py`).** SQL filters on the typed columns and enums, combined with `tsvector` and pgvector rankings fused by reciprocal rank fusion. Results always carry evidence class labels.
 - **Comparison matrix.** Rows and columns come from any two enums or endpoint domains, for example modality × endpoint domain for adults. Each cell lists study counts by evidence basis and links to the studies. **Landscape** groups targets and interventions by maturity: cell → animal → phase 1/2/3 → approved.
 
 ## 7. Module C: weekly watch
 
-There is no workflow engine. The DAG is a fixed list of idempotent step functions. Each step is recorded in `watch_step`, so a rerun of the same ISO week resumes where it stopped. It is scheduled by Windows Task Scheduler or cron through `python -m rett watch run`.
+There is no workflow engine. The DAG is a fixed list of idempotent step functions. Each step is recorded in `watch_step`, so a rerun of the same ISO week resumes where it stopped. It is scheduled by Windows Task Scheduler or cron through `python -m gene_research watch run`.
 
 1. Load watermarks. Each source polls `[watermark − overlap, now]`. The overlap (default 14 days) catches late indexing.
 2. Poll sources live → archive → dedupe against the KB by identifier and content hash.
@@ -167,7 +167,7 @@ There is no workflow engine. The DAG is a fixed list of idempotent step function
 
 ## 8. Module A: deep research agent
 
-Built on LangChain Deep Agents (`deepagents` on LangGraph). Per `rett/AGENTS.md`, current signatures are checked against the official docs before coding. The design uses only its core primitives: a planning tool, a pluggable filesystem backend, a `task` tool for sub-agents, and a LangGraph checkpointer.
+Built on LangChain Deep Agents (`deepagents` on LangGraph). Per `gene_research/AGENTS.md`, current signatures are checked against the official docs before coding. The design uses only its core primitives: a planning tool, a pluggable filesystem backend, a `task` tool for sub-agents, and a LangGraph checkpointer.
 
 ### 8.1 Run workspace `runs/<run_id>/`
 
@@ -184,7 +184,7 @@ Built on LangChain Deep Agents (`deepagents` on LangGraph). Per `rett/AGENTS.md`
 | `ingest_candidates.json` | code | High-value IDs proposed for Module B |
 | `trace.jsonl`, `budget.json`, `checkpoint.sqlite` | telemetry, budget guard, LangGraph | Observability and resume |
 
-Writes are atomic (temp file + rename) and the ledger is append-only. `rett research resume <run_id>` reloads the checkpoint and files.
+Writes are atomic (temp file + rename) and the ledger is append-only. `gene_research research resume <run_id>` reloads the checkpoint and files.
 
 ### 8.2 Orchestrator loop (waves)
 
@@ -255,13 +255,13 @@ This is the same agent with a preset: an event-specific question template, a pre
 
   | Role | Setting | Model | Price per M tokens (input / output) |
   | --- | --- | --- | --- |
-  | Orchestrator, critic | `RETT_MODEL_ORCHESTRATOR` | `openai/gpt-6.2-sol` | $2 / $10 |
-  | Reader, explorer, analogist | `RETT_MODEL_SUBAGENT` | `openai/gpt-6-luna` | $0.10 / $0.50 |
-  | Module B extraction | `RETT_MODEL_EXTRACTION` (replaces `OPENROUTER_MODEL`, kept as fallback) | `openai/gpt-6-luna` | $0.10 / $0.50 |
-  | Embeddings | `RETT_MODEL_EMBEDDING` | `google/gemini-embedding-001` | from provider usage |
+  | Orchestrator, critic | `GENE_RESEARCH_MODEL_ORCHESTRATOR` | `openai/gpt-6.2-sol` | $2 / $10 |
+  | Reader, explorer, analogist | `GENE_RESEARCH_MODEL_SUBAGENT` | `openai/gpt-6-luna` | $0.10 / $0.50 |
+  | Module B extraction | `GENE_RESEARCH_MODEL_EXTRACTION` (replaces `OPENROUTER_MODEL`, kept as fallback) | `openai/gpt-6-luna` | $0.10 / $0.50 |
+  | Embeddings | `GENE_RESEARCH_MODEL_EMBEDDING` | `google/gemini-embedding-001` | from provider usage |
 
   Cost is taken from OpenRouter's reported usage cost when present, otherwise computed from a price table in `config/models.toml`, so prices can change without code changes. The $5 ceiling applies per research run. For scale: the orchestrator alone reaches it at about 1.5 M input + 200 k output tokens, so keep the orchestrator's context lean as §8.2 requires.
-- The extraction default now comes from `RETT_MODEL_EXTRACTION` (fallback `OPENROUTER_MODEL`, then `openai/gpt-6-luna`); the old `openai/gpt-4.1-mini` default is gone.
+- The extraction default now comes from `GENE_RESEARCH_MODEL_EXTRACTION` (fallback `OPENROUTER_MODEL`, then `openai/gpt-6-luna`); the old `openai/gpt-4.1-mini` default is gone.
 - Embeddings send only public source text. IRSF Natural History Study data is never embedded.
 - Record every call (request hash → response) through the same archive. `replay` mode makes agent tests deterministic.
 - Fetched text is passed only inside data fields, never as instructions. All system prompts keep the "untrusted data" clause.
@@ -271,7 +271,7 @@ This is the same agent with a preset: an event-specific question template, a pre
 - `telemetry.Tracer` writes JSONL spans: run ID, span and parent ID, kind (`agent_step`, `subagent`, `tool`, `http`, `llm`, `pipeline_step`), name, start and end, status, latency, tokens in and out, cost, cache hit, error.
 - Output goes to `runs/<id>/trace.jsonl` (Module A), `watch_runs/<week>/trace.jsonl` (Module C) and `extraction_run` rows (Module B).
 - Field names follow OpenTelemetry GenAI conventions, so a later OTLP exporter (Langfuse, Phoenix) is a small adapter, not a rewrite. No exporter dependency now.
-- `rett trace summarize <run>` prints the step tree, cost by role, API calls and cache hit rate by source, and the stop reason.
+- `gene_research trace summarize <run>` prints the step tree, cost by role, API calls and cache hit rate by source, and the stop reason.
 
 ## 11. Evaluation harness (`eval/`)
 
@@ -289,13 +289,13 @@ This is the same agent with a preset: an event-specific question template, a pre
 - **First scenario:** benchmark 4 (adult communication), which the current tests already model. The other four are added once Module A works end to end.
 - No LLM-as-judge for pass or fail. An optional judge score is reported separately.
 
-## 12. CLI entry points (`python -m rett …`, argparse)
+## 12. CLI entry points (`python -m gene_research …`, argparse)
 
 | Command | Purpose |
 | --- | --- |
-| `migrate` | Apply migrations (existing `rett.migrate` kept as an alias) |
+| `migrate` | Apply migrations (existing `gene_research.migrate` kept as an alias) |
 | `ingest --query Q --source … \| --id PMID:… \| --from-run RUN` | Module B ingestion |
-| `extract --snapshot N \| --pending \| --reextract --schema-version N` | Module B extraction (existing `rett.extract` kept as an alias) |
+| `extract --snapshot N \| --pending \| --reextract --schema-version N` | Module B extraction (existing `gene_research.extract` kept as an alias) |
 | `kb query --text … --modality … --age-group adult --basis human` | Hybrid search |
 | `kb compare --rows modality --cols endpoint_domain [--filters]` | Comparison matrix (Markdown / CSV) |
 | `kb landscape`, `kb quarantine list\|retry` | Landscape map; quarantine review |
@@ -321,11 +321,11 @@ Each increment ends with passing tests and `ruff check`. Refactors that only mov
    - `SourceRecord` / `StudyExtraction` split, with the frontend updated.
    - Typed extraction tables, `verify.py`, repair pass, quarantine, versioning and re-extraction.
    - Embeddings (after D3), `kb query`, `kb compare`.
-3. **Module A** (built in increment 3; differences from §8 are listed in `rett/agents/AGENTS.md` under Limits: agent LLM calls are not archived, resume uses the run files rather than a checkpointer, and the agent does not run Module B extraction itself):
+3. **Module A** (built in increment 3; differences from §8 are listed in `gene_research/agents/AGENTS.md` under Limits: agent LLM calls are not archived, resume uses the run files rather than a checkpointer, and the agent does not run Module B extraction itself):
    - Workspace, plan tools, ledger, graph tools, the four sub-agents, `end_wave`, saturation, `BudgetGuard`, `report_check`.
-   - `rett/agents/AGENTS.md`.
+   - `gene_research/agents/AGENTS.md`.
    - The adult-communication eval in replay, then one live run.
-4. **Module C** (built in increment 4; differences from §7: the CTIS records are re-polled and deduplicated but not diffed, contradiction candidates compare intervention, endpoint domain and evidence basis but not mechanisms, and `--dry-run` still saves retrieved records; see `rett/AGENTS.md`, "Weekly watch"):
+4. **Module C** (built in increment 4; differences from §7: the CTIS records are re-polled and deduplicated but not diffed, contradiction candidates compare intervention, endpoint domain and evidence basis but not mechanisms, and `--dry-run` still saves retrieved records; see `gene_research/AGENTS.md`, "Weekly watch"):
    - Watermarks, trial diff, materiality rules, digest and escalation hook.
    - Task Scheduler instructions in the README.
    - Two-week replay test: the baseline week, then a week with a synthetic trial status change that fires escalation.
@@ -350,4 +350,4 @@ Each increment ends with passing tests and `ruff check`. Refactors that only mov
 - **Normalized quote matching can accept a quote that differs from the source.** The normalization rules are fixed and tested, and the status is shown so a reader can tell exact from normalized matches.
 - **Contradiction detection compares structured fields,** so it misses conflicts that the extraction did not capture. The critic agent's searches cover part of this gap.
 - **Full text is open access only.** Many paywalled papers are read from the abstract alone. `examined_sections` makes this visible and must not be read as "not reported".
-- **The deepagents API changes quickly.** It is pinned with a bounded range and wrapped in `rett/agents/` so its surface stays small.
+- **The deepagents API changes quickly.** It is pinned with a bounded range and wrapped in `gene_research/agents/` so its surface stays small.

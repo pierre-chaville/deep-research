@@ -28,7 +28,7 @@ async function load() {
   page.value = null
   try {
     page.value = await getJson(`/api/kb/studies/${encodeURIComponent(props.studyId)}`, 'Could not load the study.')
-    document.title = `${page.value.title ?? 'Study'} · Rett Research Assistant`
+    document.title = `${page.value.title ?? 'Study'} · Genetic Disease Research Assistant`
   } catch (failure) {
     error.value = failure.message
   } finally {
@@ -57,7 +57,7 @@ watch(() => props.studyId, load, { immediate: true })
                 The current accepted extraction. Each value comes from a quote verified against the stored text or from a structured source field; empty fields mean "not found in the sections read".
               </p>
               <StudyExtraction v-if="current && extractionUrl" :study-url="extractionUrl" open />
-              <p v-else class="mt-3 text-sm">No accepted extraction. Run <code class="font-mono">python -m rett extract</code> to extract stored studies.</p>
+              <p v-else class="mt-3 text-sm">No accepted extraction. Run <code class="font-mono">python -m gene_research extract</code> to extract stored studies.</p>
             </section>
 
             <section v-if="page.trial" class="rounded-xl border border-emerald-950/15 bg-white p-5 dark:border-emerald-100/20 dark:bg-[#182720]" aria-labelledby="trial-heading">

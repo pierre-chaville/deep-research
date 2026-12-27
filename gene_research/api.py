@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal, get_args
@@ -18,6 +19,7 @@ from .archive import configured_archive
 from .database import (
     database_url,
     latest_extraction,
+    reject_renamed_settings,
     save_raw_responses,
     save_studies,
     setting,
@@ -42,7 +44,14 @@ from .watch import browse as watch_browse
 from .watch import runner as watch_runner
 from .watch import store as watch_store
 
-app = FastAPI(title="Rett Research Assistant")
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    reject_renamed_settings()  # refuse to start with ignored settings
+    yield
+
+
+app = FastAPI(title="Genetic Disease Research Assistant", lifespan=lifespan)
 RunId = Annotated[str, Path(pattern=r"^\d{8}T\d{6}Z-[0-9a-f]{6}$")]
 Week = Annotated[str, Path(pattern=r"^\d{4}-W\d{2}$")]
 EventStatus = Literal[
@@ -291,12 +300,14 @@ def _kb_url() -> str:
 
 def _kb_error(error: psycopg.Error) -> HTTPException:
     if isinstance(error, psycopg.errors.UndefinedTable):
-        return HTTPException(503, "Knowledge-base tables are missing. Run python -m rett migrate.")
+        return HTTPException(
+            503, "Knowledge-base tables are missing. Run python -m gene_research migrate."
+        )
     return HTTPException(503, "Could not query the knowledge base. Check the database.")
 
 
 def _embedding_model() -> str:
-    return setting("RETT_MODEL_EMBEDDING") or DEFAULT_EMBEDDING_MODEL
+    return setting("GENE_RESEARCH_MODEL_EMBEDDING") or DEFAULT_EMBEDDING_MODEL
 
 
 def _embed_query(text: str) -> tuple[list[float] | None, str | None]:
@@ -533,7 +544,7 @@ def eval_result(run_id: RunId, scenario: ScenarioName) -> EvalResult:
     return EvalResult.model_validate(score | {"question": questions.get(run_id)})
 
 
-# Phase 5: starting jobs from the browser. Local and single-user; see rett/jobs.py.
+# Phase 5: starting jobs from the browser. Local and single-user; see gene_research/jobs.py.
 LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost"}
 # What a research run or watch week sends the question or queries to.
 EXTERNAL_SERVICES = [
@@ -545,14 +556,16 @@ EXTERNAL_SERVICES = [
 ]
 
 
-def local_request(request: Request, x_rett_request: Annotated[str | None, Header()] = None) -> None:
+def local_request(
+    request: Request, x_gene_research_request: Annotated[str | None, Header()] = None
+) -> None:
     """Writes come only from this computer and from the web app: the custom header makes a
     browser send a CORS preflight, which this API does not answer, so another site cannot
     post here on the user's behalf."""
     if request.client is None or request.client.host not in LOCAL_HOSTS:
         raise HTTPException(403, "Starting jobs is only allowed from this computer.")
-    if x_rett_request != "1":
-        raise HTTPException(403, "Missing the X-Rett-Request header: use the web app.")
+    if x_gene_research_request != "1":
+        raise HTTPException(403, "Missing the X-Gene-Research-Request header: use the web app.")
     origin = request.headers.get("origin")
     if origin and urlsplit(origin).hostname not in LOCAL_HOSTS:
         raise HTTPException(403, f"Requests from {origin} are not accepted.")
@@ -570,7 +583,7 @@ def launch_enabled(_: Annotated[None, Depends(local_request)]) -> jobs.LaunchSet
     if not settings.enabled:
         raise HTTPException(
             403,
-            "Starting jobs from the browser is off. Set RETT_WEB_LAUNCH=1 in .env and "
+            "Starting jobs from the browser is off. Set GENE_RESEARCH_WEB_LAUNCH=1 in .env and "
             "restart the API.",
         )
     return settings
@@ -730,7 +743,7 @@ def launch_research(body: ResearchLaunch, settings: Launch) -> Launched:
         raise HTTPException(
             422,
             f"The cost budget may not exceed ${settings.max_run_cost_usd:.2f} "
-            "(RETT_WEB_MAX_COST_USD).",
+            "(GENE_RESEARCH_WEB_MAX_COST_USD).",
         )
     if not setting("OPENROUTER_API_KEY"):
         raise HTTPException(503, "Set OPENROUTER_API_KEY in .env to run the research agent.")

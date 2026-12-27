@@ -127,18 +127,20 @@ class Archive:
 
 
 def configured_archive() -> Archive | None:
-    """Build the archive from RETT_HTTP_MODE, RETT_ARCHIVE_DIR and RETT_HTTP_CACHE_TTL_HOURS."""
-    mode = setting("RETT_HTTP_MODE") or "live"
+    """Build the archive from GENE_RESEARCH_HTTP_MODE, GENE_RESEARCH_ARCHIVE_DIR and GENE_RESEARCH_HTTP_CACHE_TTL_HOURS."""
+    mode = setting("GENE_RESEARCH_HTTP_MODE") or "live"
     if mode not in MODES:
-        raise ValueError(f"RETT_HTTP_MODE must be one of {', '.join(MODES)}, not {mode!r}.")
+        raise ValueError(
+            f"GENE_RESEARCH_HTTP_MODE must be one of {', '.join(MODES)}, not {mode!r}."
+        )
     if mode == "off":
         return None
-    hours = setting("RETT_HTTP_CACHE_TTL_HOURS") or "24"
+    hours = setting("GENE_RESEARCH_HTTP_CACHE_TTL_HOURS") or "24"
     try:
         ttl = timedelta(hours=float(hours))
     except ValueError:
-        raise ValueError("RETT_HTTP_CACHE_TTL_HOURS must be a number of hours.") from None
-    root = Path(setting("RETT_ARCHIVE_DIR") or ROOT / "data" / "raw")
+        raise ValueError("GENE_RESEARCH_HTTP_CACHE_TTL_HOURS must be a number of hours.") from None
+    root = Path(setting("GENE_RESEARCH_ARCHIVE_DIR") or ROOT / "data" / "raw")
     return Archive(root, mode, ttl)
 
 

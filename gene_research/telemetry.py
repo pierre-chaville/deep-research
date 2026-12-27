@@ -13,7 +13,7 @@ from contextvars import ContextVar
 from datetime import UTC, datetime
 from pathlib import Path
 
-_current_span: ContextVar[str | None] = ContextVar("rett_current_span", default=None)
+_current_span: ContextVar[str | None] = ContextVar("gene_research_current_span", default=None)
 
 
 class Tracer:

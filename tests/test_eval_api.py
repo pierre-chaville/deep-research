@@ -12,8 +12,8 @@ from unittest import mock
 from fastapi.testclient import TestClient
 from test_runs_api import RUN_ID, make_run
 
-from rett import api, evaluation
-from rett.agents import browse
+from gene_research import api, evaluation
+from gene_research.agents import browse
 
 MISSING_RUN = "20261202T120000Z-def456"
 SCENARIO = """name = "synthetic"

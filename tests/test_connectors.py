@@ -6,9 +6,9 @@ from pathlib import Path
 
 import httpx
 
-from rett.archive import Archive
-from rett.http import HttpGateway
-from rett.sources import biorxiv, ctis, irsf, openalex, rsrt, trials
+from gene_research.archive import Archive
+from gene_research.http import HttpGateway
+from gene_research.sources import biorxiv, ctis, irsf, openalex, rsrt, trials
 
 # Every payload below is synthetic and mirrors the shape of the live APIs
 # (checked against real responses on 2026-12-20); identifiers are obviously fake.

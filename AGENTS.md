@@ -1,14 +1,14 @@
 # AGENTS.md
 
-Rett Research Assistant is an evidence-grounded literature research tool for Rett syndrome. It is research assistance, not clinical advice. It provides live literature search, optional PostgreSQL persistence, OpenRouter extraction into a queryable knowledge base (Module B), a multi-hop research agent on LangChain Deep Agents (Module A, `rett/agents/`) and a weekly watch with trial diffs and escalation (Module C, `rett/watch/`). The web app shows research runs, the knowledge base, the weekly watch and evaluations, and can start research runs and watch weeks (local, off unless `RETT_WEB_LAUNCH=1`; see [FRONTEND_PLAN.md](FRONTEND_PLAN.md)). See [ARCHITECTURE.md](ARCHITECTURE.md) for the target design and [README.md](README.md) for setup.
+Genetic Disease Research Assistant is an evidence-grounded literature research tool for genetic diseases. Rett syndrome is the first, and so far the only, disease it supports: prompts, relevance filters and watch settings are still specific to it. It is research assistance, not clinical advice. It provides live literature search, optional PostgreSQL persistence, OpenRouter extraction into a queryable knowledge base (Module B), a multi-hop research agent on LangChain Deep Agents (Module A, `gene_research/agents/`) and a weekly watch with trial diffs and escalation (Module C, `gene_research/watch/`). The web app shows research runs, the knowledge base, the weekly watch and evaluations, and can start research runs and watch weeks (local, off unless `GENE_RESEARCH_WEB_LAUNCH=1`; see [FRONTEND_PLAN.md](FRONTEND_PLAN.md)). See [ARCHITECTURE.md](ARCHITECTURE.md) for the target design and [README.md](README.md) for setup.
 
 ## Layout
 
 | Path | Responsibility | Instructions |
 | --- | --- | --- |
-| `rett/` | Python backend: FastAPI app, Pydantic models, source connectors, persistence | [rett/AGENTS.md](rett/AGENTS.md) |
-| `migrations/` | Plain SQL schema files applied by `rett/migrate.py` | [rett/AGENTS.md](rett/AGENTS.md) |
-| `tests/` | Python `unittest` suite | [rett/AGENTS.md](rett/AGENTS.md) |
+| `gene_research/` | Python backend: FastAPI app, Pydantic models, source connectors, persistence | [gene_research/AGENTS.md](gene_research/AGENTS.md) |
+| `migrations/` | Plain SQL schema files applied by `gene_research/migrate.py` | [gene_research/AGENTS.md](gene_research/AGENTS.md) |
+| `tests/` | Python `unittest` suite | [gene_research/AGENTS.md](gene_research/AGENTS.md) |
 | `frontend/` | Vue 3 + Vite web app (JavaScript, Tailwind CSS v4, Headless UI) | [frontend/AGENTS.md](frontend/AGENTS.md) |
 
 Generated or local-only: `.venv/`, `frontend/node_modules/`, `frontend/dist/`, `.npm-cache/`, `.env`. Do not edit or commit them.
@@ -19,8 +19,8 @@ Run these from the repository root in PowerShell. The README uses the same Windo
 
 ```powershell
 .venv/Scripts/python -m pip install -r requirements-dev.txt  # runtime + dev dependencies (Ruff)
-.venv/Scripts/python -m uvicorn rett.api:app                 # API on port 8000
-.venv/Scripts/python -m rett.migrate                         # apply the schema (needs DATABASE_URL)
+.venv/Scripts/python -m uvicorn gene_research.api:app                 # API on port 8000
+.venv/Scripts/python -m gene_research.migrate                         # apply the schema (needs DATABASE_URL)
 .venv/Scripts/python -m unittest discover -s tests -v        # backend tests
 .venv/Scripts/python -m ruff check .                         # lint (config: ruff.toml)
 .venv/Scripts/python -m ruff format <files>                  # format files you created or rewrote
@@ -36,7 +36,7 @@ Ruff is the Python linter and formatter. Its settings are in `ruff.toml` (Python
 
 ## Git
 
-- Work on a branch. Commit only when asked, and keep generated files and `.env` out of commits.
+- There is a single developer: work directly on `main`, without feature branches or pull requests. Commit and push only when asked, and keep generated files and `.env` out of commits.
 - Keep each commit focused. Put a pure reformat in its own commit, separate from behavior changes.
 
 ## Working rules
@@ -47,7 +47,7 @@ Ruff is the Python linter and formatter. Its settings are in `ruff.toml` (Python
 - Add a dependency only when the standard library or an existing dependency cannot do the job. Pin it with a bounded range in `requirements.txt` (pattern: `>=x.y,<next-major`) or `frontend/package.json`, and justify it in your report.
 - Add or update tests whenever behavior changes.
 - Never swallow errors silently. Catch specific exception types and surface the failure to the caller, as the API does with `unavailable_sources`, or raise an HTTP error with an actionable message.
-- Keep the API contract in step: when a Pydantic response model in `rett/` changes, update the fields `frontend/src/` reads in the same change.
+- Keep the API contract in step: when a Pydantic response model in `gene_research/` changes, update the fields `frontend/src/` reads in the same change.
 
 ## Scientific integrity
 
@@ -69,5 +69,5 @@ These rules apply to code, fixtures, prompts and UI text.
 ## Definition of done
 
 1. The backend test suite and `ruff check .` pass. `npm run build` succeeds if `frontend/` changed.
-2. Your report lists what you changed, which commands you ran with their results, and which tests were skipped. The PostgreSQL test skips unless `RETT_TEST_DATABASE_URL` is set.
+2. Your report lists what you changed, which commands you ran with their results, and which tests were skipped. The PostgreSQL test skips unless `GENE_RESEARCH_TEST_DATABASE_URL` is set.
 3. The report also states any limitations, untested paths or decisions left to a human.

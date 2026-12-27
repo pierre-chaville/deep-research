@@ -61,7 +61,7 @@ watch(eventStatus, loadEvents)
     <h1 class="font-serif text-5xl tracking-tight">Weekly watch</h1>
     <p class="mt-4 max-w-2xl text-lg text-emerald-950/75 dark:text-emerald-100/80">
       What each weekly run retrieved and detected: new records by evidence class, registry changes, rule matches and the research runs they triggered.
-      Run a week here or with <code class="font-mono text-base">python -m rett watch run</code>.
+      Run a week here or with <code class="font-mono text-base">python -m gene_research watch run</code>.
     </p>
     <div class="mt-5"><WatchLaunch @changed="load(); loadEvents()" /></div>
 

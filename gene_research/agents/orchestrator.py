@@ -286,7 +286,7 @@ def build_agent(ctx: RunContext, orchestrator: RoleModel, subagent: RoleModel, a
             BudgetMiddleware(ctx.guard, orchestrator.model_id, "orchestrator"),
             TaskGuard(ctx),
         ],
-        name="rett-research",
+        name="gene-research",
     )
 
 

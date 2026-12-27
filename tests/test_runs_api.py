@@ -11,8 +11,8 @@ from unittest import mock
 
 from fastapi.testclient import TestClient
 
-from rett import api
-from rett.agents import browse
+from gene_research import api
+from gene_research.agents import browse
 
 RUN_ID = "20261201T120000Z-abc123"
 ENTRY = {

@@ -16,7 +16,7 @@ const detail = ref(null)
 const loading = ref(false)
 const error = ref('')
 
-// The same classes, wording and order as the Markdown digest (rett/watch/digest.py).
+// The same classes, wording and order as the Markdown digest (gene_research/watch/digest.py).
 const classes = [
   { status: 'journal_article', title: 'Journal records', note: 'Indexed journal records. Indexing does not by itself establish peer review.' },
   { status: 'preprint', title: 'Preprints', note: 'Not peer reviewed.' },
@@ -31,7 +31,7 @@ async function load() {
   detail.value = null
   try {
     detail.value = await getJson(`/api/watch/weeks/${encodeURIComponent(props.week)}`, `Could not load watch week ${props.week}.`)
-    document.title = `Watch ${props.week} · Rett Research Assistant`
+    document.title = `Watch ${props.week} · Genetic Disease Research Assistant`
   } catch (failure) {
     error.value = failure.message
   } finally {

@@ -1,11 +1,11 @@
 """Background jobs started from the web app: research runs and watch weeks.
 
-The API starts the existing command line (`python -m rett ...`) as a separate process, so a
+The API starts the existing command line (`python -m gene_research ...`) as a separate process, so a
 job runs exactly the code path an operator would, keeps running if the API reloads, and
 writes its output to a log next to its files. The run and watch pages follow it by re-reading
 those files.
 
-Local and single-user: the feature is off unless RETT_WEB_LAUNCH=1, one job runs at a time,
+Local and single-user: the feature is off unless GENE_RESEARCH_WEB_LAUNCH=1, one job runs at a time,
 and spend is capped per run and per day. The API only ever stops a process it started.
 """
 
@@ -56,14 +56,14 @@ def _dollars(name: str, default: float) -> float:
 def launch_settings() -> LaunchSettings:
     """Raises ValueError when a ceiling in .env is not a positive number."""
     return LaunchSettings(
-        enabled=setting("RETT_WEB_LAUNCH") == "1",
-        max_run_cost_usd=_dollars("RETT_WEB_MAX_COST_USD", DEFAULT_MAX_RUN_COST_USD),
-        daily_cost_usd=_dollars("RETT_WEB_DAILY_COST_USD", DEFAULT_DAILY_COST_USD),
+        enabled=setting("GENE_RESEARCH_WEB_LAUNCH") == "1",
+        max_run_cost_usd=_dollars("GENE_RESEARCH_WEB_MAX_COST_USD", DEFAULT_MAX_RUN_COST_USD),
+        daily_cost_usd=_dollars("GENE_RESEARCH_WEB_DAILY_COST_USD", DEFAULT_DAILY_COST_USD),
     )
 
 
 def spawn(args: list[str], log: Path) -> subprocess.Popen:
-    """Start `python -m rett <args>` in the repository, detached from the API's console."""
+    """Start `python -m gene_research <args>` in the repository, detached from the API's console."""
     log.parent.mkdir(parents=True, exist_ok=True)
     options: dict = {}
     if sys.platform == "win32":
@@ -73,7 +73,7 @@ def spawn(args: list[str], log: Path) -> subprocess.Popen:
     env = os.environ | {"PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}
     with log.open("ab") as output:
         return subprocess.Popen(
-            [sys.executable, "-m", "rett", *args],
+            [sys.executable, "-m", "gene_research", *args],
             cwd=ROOT,
             env=env,
             stdin=subprocess.DEVNULL,
@@ -159,5 +159,5 @@ def check_daily(settings: LaunchSettings, spent_today: float, worst_case: float)
         raise LaunchError(
             409,
             f"Spent today ${spent_today:.2f}; this job may spend up to ${worst_case:.2f}, over "
-            f"the daily ceiling of ${settings.daily_cost_usd:.2f} (RETT_WEB_DAILY_COST_USD).",
+            f"the daily ceiling of ${settings.daily_cost_usd:.2f} (GENE_RESEARCH_WEB_DAILY_COST_USD).",
         )

@@ -1,4 +1,4 @@
-# Backend (`rett/`)
+# Backend (`gene_research/`)
 
 Python 3.13, FastAPI, Pydantic v2, httpx, and psycopg 3 against PostgreSQL with pgvector. There is no ORM and no migration framework. The frontend calls the API through the Vite proxy.
 
@@ -14,18 +14,18 @@ Python 3.13, FastAPI, Pydantic v2, httpx, and psycopg 3 against PostgreSQL with 
 | `http.py` | `HttpGateway`: the only outbound HTTP path for sources (spacing, retries) | Parse payloads or touch the database |
 | `sources/` | One module per connector (`pubmed.py`, `europepmc.py`, `trials.py`, `openalex.py`, `biorxiv.py`, `ctis.py`, `rsrt.py`, `irsf.py`; `html_text.py` turns untrusted HTML into text): a fetch function using the gateway plus a pure `parse_*` function. `Sources` in `__init__.py` is the facade callers use | Touch the database or FastAPI |
 | `database.py` | Connection settings, migrations, writes (`save_studies`), identifier reconciliation | Call external APIs |
-| `api.py` | HTTP routes, request validation, mapping failures to HTTP responses. `/api/runs` reads research runs through `agents/browse.py`; run IDs are validated by pattern before any file is read. `/api/kb/*` serves the knowledge base through `kb.py` (and trial history and watch weeks through `watch/store.py`); without a database it answers 503. `/api/watch/*` serves the watch weeks and events through `watch/browse.py`. `/api/eval` serves scenarios and saved scores through `evaluation.py`. `/api/launch/*` starts and stops jobs through `jobs.py`, behind `local_request` (this computer, `X-Rett-Request` header) and `RETT_WEB_LAUNCH` | Contain parsing or SQL |
+| `api.py` | HTTP routes, request validation, mapping failures to HTTP responses. `/api/runs` reads research runs through `agents/browse.py`; run IDs are validated by pattern before any file is read. `/api/kb/*` serves the knowledge base through `kb.py` (and trial history and watch weeks through `watch/store.py`); without a database it answers 503. `/api/watch/*` serves the watch weeks and events through `watch/browse.py`. `/api/eval` serves scenarios and saved scores through `evaluation.py`. `/api/launch/*` starts and stops jobs through `jobs.py`, behind `local_request` (this computer, `X-Gene-Research-Request` header) and `GENE_RESEARCH_WEB_LAUNCH` | Contain parsing or SQL |
 | `migrate.py` | CLI wrapper around `database.migrate` | |
-| `extract.py` | `rett.extract` operator command over `pipeline.py` (also `python -m rett extract`) | Contain extraction logic |
+| `extract.py` | `gene_research.extract` operator command over `pipeline.py` (also `python -m gene_research extract`) | Contain extraction logic |
 | `embeddings.py` | Module B job: embed stored passages (`evidence_passage` only) | Embed anything but public source text |
 | `kb.py` | Read side: hybrid search (SQL filters + full-text + vector, fused by reciprocal rank) and comparison matrices over `current_extraction`, plus the scope counts (`stats`) and the study page (`study_page`) the web app reads | Write to the database |
-| `cli.py`, `__main__.py` | `python -m rett migrate / ingest / extract / embed / kb query / kb compare / research / eval` | Contain business logic |
+| `cli.py`, `__main__.py` | `python -m gene_research migrate / ingest / extract / embed / kb query / kb compare / research / eval` | Contain business logic |
 | `agents/` | Module A research agent; see [agents/AGENTS.md](agents/AGENTS.md) | Reimplement HTTP, parsing or SQL |
 | `evaluation.py` | Deterministic scoring of research runs against `eval/scenarios/*.toml`; each score records its thresholds and the failing entries and markers. Also reads scenarios and saved scores for the web app | Use an LLM to decide pass or fail |
 | `watch/runner.py` | Module C: the weekly watch steps, their resume logic and budgets | Contain SQL, parsing or model calls (extraction and escalation are injected callables) |
 | `watch/trial_diff.py`, `watch/rules.py`, `watch/digest.py` | Trial normalization and typed diff; materiality rules and the finding comparison; digest rendering | Do I/O |
 | `watch/store.py` | SQL for watch steps, watermarks, `trial_version`, `trial_change`, `materiality_event` | Call external APIs |
-| `jobs.py` | Background jobs started from the web app: spending ceilings, the `python -m rett` launcher, the job this API started (only it can be stopped) | Run agent or watch code in the API process |
+| `jobs.py` | Background jobs started from the web app: spending ceilings, the `python -m gene_research` launcher, the job this API started (only it can be stopped) | Run agent or watch code in the API process |
 | `watch/browse.py` | Read side for the web app: week summaries and detail from the stored step results; reads the digest by week name from `weekly_reports/` | Write, or call a source |
 
 Keep this split when adding features. A new external source is a new module in `sources/`, exposed through a `Sources` method. Keep HTTP handling out of the connectors. If an application or service layer becomes necessary, for example for the research orchestrator or the watch job, add it as a separate module rather than growing `api.py`.
@@ -44,8 +44,8 @@ Keep this split when adding features. A new external source is a new module in `
 ## External sources
 
 - Every request goes through `HttpGateway.get` (`Sources.gateway`). It applies the host's `Policy` from `http.POLICIES` (default: at least 0.4 s between requests, 3 attempts on 429/5xx and transport errors, `Retry-After` honored up to 10 s), counts requests sent in `calls`, and emits an `http` span when given a `Tracer`. Do not call `client.get` directly.
-- `archive.py` stores every successful response under `RETT_ARCHIVE_DIR` (default `data/raw/`, git-ignored), keyed by a hash of method, URL and parameters. `RETT_HTTP_MODE` selects `live`, `read-through`, `replay` or `off`. Replay misses raise `ArchiveMiss`, an `httpx.HTTPError`, so they surface as unavailable sources. Parameters named in `archive.SECRET_PARAMS` (`api_key`, `mailto`, `email`) never reach cache keys, index files or traces; add new credential parameters there.
-- Tests that go through `api.search` must point `RETT_ARCHIVE_DIR` at a temporary directory, as `tests/test_literature.py` does.
+- `archive.py` stores every successful response under `GENE_RESEARCH_ARCHIVE_DIR` (default `data/raw/`, git-ignored), keyed by a hash of method, URL and parameters. `GENE_RESEARCH_HTTP_MODE` selects `live`, `read-through`, `replay` or `off`. Replay misses raise `ArchiveMiss`, an `httpx.HTTPError`, so they surface as unavailable sources. Parameters named in `archive.SECRET_PARAMS` (`api_key`, `mailto`, `email`) never reach cache keys, index files or traces; add new credential parameters there.
+- Tests that go through `api.search` must point `GENE_RESEARCH_ARCHIVE_DIR` at a temporary directory, as `tests/test_literature.py` does.
 - The caller creates and owns the `httpx.Client` (currently `api.py`, with `timeout=12`). Connectors receive it and do not create their own.
 - Connectors raise on bad upstream data (`KeyError`, `ValueError`, `ValidationError`, `ElementTree.ParseError`, `httpx.HTTPError`). `api.search` catches exactly these per source and reports the source in `unavailable_sources`. It returns 502 only when every requested source failed. If you add exception types, keep the list specific; never use a bare `except`.
 - Validate path parameters before putting them in URLs, as `citations` and `full_text` do.
@@ -71,20 +71,20 @@ Keep this split when adding features. A new external source is a new module in `
 - The API saves every discovered record, including duplicates across sources. Deduplication is for display only (see `test_api_persists_each_source_record_before_display_deduplication`).
 - **Migrations** are numbered SQL files in `migrations/`: `NNN_<snake_case_name>.sql`, three digits, the next unused number, applied in numeric order.
   - Never edit, renumber or delete a migration once it is committed. Fix mistakes with a new migration.
-  - Keep each file safe to re-run (`IF NOT EXISTS`, `IF EXISTS`), because `rett.migrate` can run against a database that already has it.
+  - Keep each file safe to re-run (`IF NOT EXISTS`, `IF EXISTS`), because `gene_research.migrate` can run against a database that already has it.
   - `database.migrate()` applies numbered SQL files in order in one transaction under `WRITE_LOCK`. It re-runs idempotent migrations on each invocation.
 
 ## Tests
 
 - Use the `unittest` framework under `tests/`, run with `.venv/Scripts/python -m unittest discover -s tests -v`.
-- Never hit live services in tests. Use `httpx.MockTransport` with synthetic payloads and patch `rett.api.httpx.Client` and `rett.api.database_url`, following `tests/test_literature.py`.
-- Database tests run only when `RETT_TEST_DATABASE_URL` is set. They create and drop a throw-away schema (`tests/test_database.py`). Never point them at a database holding real data.
+- Never hit live services in tests. Use `httpx.MockTransport` with synthetic payloads and patch `gene_research.api.httpx.Client` and `gene_research.api.database_url`, following `tests/test_literature.py`.
+- Database tests run only when `GENE_RESEARCH_TEST_DATABASE_URL` is set. They create and drop a throw-away schema (`tests/test_database.py`). Never point them at a database holding real data.
 - For each new connector, cover the parsing contract with a fixture, a failure that lands in `unavailable_sources`, and missing fields that stay `None`.
 - Benchmark questions from the project brief (adult communication, mouse-to-trial gaps, and others) make good scenario names. Keep their fixtures synthetic.
 
 ## Weekly watch (Module C)
 
-- `python -m rett watch run [--week] [--dry-run] [--no-escalation] [--no-extract]` runs `watch.runner.run_week`: windows, poll, trials, extract, compare, materiality, escalate, digest, watermarks. Each step returns JSON stored in `watch_step`. A rerun of the week skips finished steps and reads their stored results, so a step must not rely on in-memory state from an earlier one. Keep steps idempotent.
+- `python -m gene_research watch run [--week] [--dry-run] [--no-escalation] [--no-extract]` runs `watch.runner.run_week`: windows, poll, trials, extract, compare, materiality, escalate, digest, watermarks. Each step returns JSON stored in `watch_step`. A rerun of the week skips finished steps and reads their stored results, so a step must not rely on in-memory state from an earlier one. Keep steps idempotent.
 - Watermarks advance only for sources whose poll succeeded, and never backwards. Windows are fixed in the `windows` step, so a resumed week uses the same windows.
 - "New" and "updated" are judged from storage times (`source_snapshot.observed_at`, `org_update.observed_at`) against `windows.new_after`: when an earlier week last finished its poll or trials step. They do not depend on whether this call inserted the row, so records saved by a dry run, an interrupted attempt or a web-app search still count as new. A `new_trial` fact also requires the trial to be new to the knowledge base, not only to `trial_version`. A study found by several literature sources in one week is listed and extracted once, under the first source in `config/watch.toml`. `relate` never compares a study with its own findings.
 - The first week a trial is seen has nothing to compare: `trials.baseline` is true when no trial was observed before the week, and the `first_in_human` rule is not applied then.
@@ -95,9 +95,9 @@ Keep this split when adding features. A new external source is a new module in `
 
 ## Extraction and planned agent code
 
-The explicit `rett.extract` operator command coordinates OpenRouter extraction from saved public records. `passages.py` parses the inputs, `pipeline.py` gathers them and skips unchanged input, `extraction.py` validates the structured response, runs up to `MAX_REPAIRS` repair turns and grounds the excerpts, and `database.py` stores the run. LLM calls go through `llm.OpenRouter` and therefore the gateway and archive; never call the provider with a bare client. A run is quarantined only when the output never validates or the model stops early; provider HTTP errors propagate and store nothing. Model prices for cost fallback live in `config/models.toml`. Agent orchestration will use **LangChain Deep Agents** (the `deepagents` package, built on LangGraph). When you add agent code:
+The explicit `gene_research.extract` operator command coordinates OpenRouter extraction from saved public records. `passages.py` parses the inputs, `pipeline.py` gathers them and skips unchanged input, `extraction.py` validates the structured response, runs up to `MAX_REPAIRS` repair turns and grounds the excerpts, and `database.py` stores the run. LLM calls go through `llm.OpenRouter` and therefore the gateway and archive; never call the provider with a bare client. A run is quarantined only when the output never validates or the model stops early; provider HTTP errors propagate and store nothing. Model prices for cost fallback live in `config/models.toml`. Agent orchestration will use **LangChain Deep Agents** (the `deepagents` package, built on LangGraph). When you add agent code:
 
-- Put it in its own package, `rett/agents/`, and create `rett/agents/AGENTS.md` in the same change. Describe the entry points, subagents, tools, state and persistence, budgets and evaluation as they are actually implemented.
+- Put it in its own package, `gene_research/agents/`, and create `gene_research/agents/AGENTS.md` in the same change. Describe the entry points, subagents, tools, state and persistence, budgets and evaluation as they are actually implemented.
 - Check the current `deepagents` and LangGraph APIs in their official documentation before writing code. Do not rely on remembered signatures. Pin both in `requirements.txt` with bounded ranges.
 - Deep Agents tools are thin wrappers over the existing deterministic code (`Sources`, `database.py`). Do not reimplement HTTP, parsing or SQL inside tools. Tool inputs and outputs are `Record` models, and a tool failure is returned as an explicit error, never as an empty result.
 - Give each subagent one well-defined job, such as search, citation traversal, extraction or comparison. Keep raw source text in tool results and storage instead of piling it into the orchestrator's context.

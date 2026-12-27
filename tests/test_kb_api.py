@@ -15,13 +15,13 @@ from fastapi.testclient import TestClient
 from test_runs_api import make_run
 from test_watch import trial_row
 
-from rett import api
-from rett.agents import browse
-from rett.database import save_studies
-from rett.models import SourceRecord
-from rett.sources.trials import parse_study
-from rett.watch import store
-from rett.watch.trial_diff import diff, tracked_fields
+from gene_research import api
+from gene_research.agents import browse
+from gene_research.database import save_studies
+from gene_research.models import SourceRecord
+from gene_research.sources.trials import parse_study
+from gene_research.watch import store
+from gene_research.watch.trial_diff import diff, tracked_fields
 
 
 class KbApiWithoutDatabaseTests(unittest.TestCase):
@@ -43,7 +43,9 @@ class KbApiWithoutDatabaseTests(unittest.TestCase):
         self.assertEqual(response.status_code, 422)
 
 
-@unittest.skipUnless(os.getenv("RETT_TEST_DATABASE_URL"), "requires PostgreSQL with pgvector")
+@unittest.skipUnless(
+    os.getenv("GENE_RESEARCH_TEST_DATABASE_URL"), "requires PostgreSQL with pgvector"
+)
 class KbApiDatabaseTests(unittest.TestCase):
     setUp_schema = test_kb.KnowledgeBaseDatabaseTests.setUp
     drop_schema = staticmethod(test_kb.KnowledgeBaseDatabaseTests.drop_schema)
