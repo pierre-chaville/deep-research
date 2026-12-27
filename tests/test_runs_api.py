@@ -119,6 +119,7 @@ class RunsApiTests(unittest.TestCase):
             (summary["run_id"], summary["status"], summary["ledger_entries"]),
             (RUN_ID, "finished", 1),
         )
+        self.assertEqual(summary["disease"], "rett")  # run.json predates the field
         self.assertEqual(
             summary["evaluations"], [{"scenario": "adult-communication", "passed": True}]
         )

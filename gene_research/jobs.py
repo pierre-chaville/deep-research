@@ -87,6 +87,7 @@ def spawn(args: list[str], log: Path) -> subprocess.Popen:
 class Job:
     kind: str  # "research", "resume" or "watch"
     key: str  # run ID or ISO week
+    disease: str
     max_cost_usd: float
     log: Path
     process: subprocess.Popen
@@ -97,6 +98,7 @@ class Job:
         return {
             "kind": self.kind,
             "key": self.key,
+            "disease": self.disease,
             "max_cost_usd": self.max_cost_usd,
             "started_at": self.started_at.isoformat(),
             "running": code is None,
@@ -116,14 +118,16 @@ class Jobs:
     def active(self) -> Job | None:
         return self.last if self.last and self.last.process.poll() is None else None
 
-    def start(self, kind: str, key: str, args: list[str], log: Path, max_cost_usd: float) -> Job:
+    def start(
+        self, kind: str, key: str, disease: str, args: list[str], log: Path, max_cost_usd: float
+    ) -> Job:
         with self.lock:
             if job := self.active():
                 raise LaunchError(
                     409, f"The {job.kind} job {job.key} is still running. Wait or stop it first."
                 )
             process = self.spawner(args, log)
-            self.last = Job(kind, key, max_cost_usd, log, process, datetime.now(UTC))
+            self.last = Job(kind, key, disease, max_cost_usd, log, process, datetime.now(UTC))
             return self.last
 
     def stop(self) -> Job:

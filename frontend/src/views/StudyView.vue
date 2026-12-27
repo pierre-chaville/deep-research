@@ -6,11 +6,13 @@ import { getJson } from '../api.js'
 import AsyncState from '../components/ui/AsyncState.vue'
 import Badge from '../components/ui/Badge.vue'
 import IdentifierLink from '../components/ui/IdentifierLink.vue'
+import { useDiseases } from '../components/disease/useDiseases.js'
 import StudyExtraction from '../components/StudyExtraction.vue'
 import TrialHistory from '../components/kb/TrialHistory.vue'
 import { formatCost, formatDate, humanize } from '../labels.js'
 
 const props = defineProps({ studyId: { type: String, required: true } })
+const { diseaseName } = useDiseases()
 const page = ref(null)
 const loading = ref(false)
 const error = ref('')
@@ -46,6 +48,7 @@ watch(() => props.studyId, load, { immediate: true })
         <h1 class="mt-3 font-serif text-4xl tracking-tight">{{ page.title ?? 'Title not stored' }}</h1>
         <p class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1">
           <IdentifierLink v-for="item in page.identifiers" :key="`${item.scheme}:${item.identifier}`" :identifier="identifierLabel(item)" />
+          <Badge v-for="id in page.diseases" :key="id">Collected for {{ diseaseName(id) }}</Badge>
           <Badge v-if="!current" tone="caution">Not extracted yet</Badge>
         </p>
 
@@ -140,8 +143,8 @@ watch(() => props.studyId, load, { immediate: true })
               <h2 id="weeks-heading" class="font-serif text-2xl">Weekly watch</h2>
               <p v-if="!page.watch_weeks.length" class="mt-2 text-sm">No watch week listed this study as new or updated.</p>
               <ul class="mt-3 space-y-1 text-sm">
-                <li v-for="week in page.watch_weeks" :key="week.week">
-                  <span class="font-semibold">{{ week.week }}</span>: {{ week.steps.includes('trials') ? 'registry poll' : 'literature poll' }}
+                <li v-for="week in page.watch_weeks" :key="`${week.disease}-${week.week}`">
+                  <RouterLink :to="{ path: `/watch/${week.week}`, query: { disease: week.disease } }" class="font-semibold underline underline-offset-4">{{ week.week }}</RouterLink>, {{ diseaseName(week.disease) }}: {{ week.steps.includes('trials') ? 'registry poll' : 'literature poll' }}
                 </li>
               </ul>
             </section>

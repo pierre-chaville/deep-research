@@ -1,0 +1,31 @@
+# Disease profile: CDKL5 deficiency disorder. The fields are explained in rett.toml.
+# Looked up and reviewed on 2026-12-27:
+#   names      MONDO:0100039 (CDKL5 disorder), MONDO:0010396 (DEE 2); GeneReviews, PMID 38603524
+#   gene       HGNC:11411 (CDKL5, previous symbol STK9); mouse Cdkl5, MGI:1278336 via Ensembl
+
+name = "CDKL5 deficiency disorder"
+# Not "CDD": the abbreviation has other meanings in the literature.
+short_name = "CDKL5"
+genes = ["CDKL5"]
+animal_genes = ["Cdkl5"]
+# STK9 is the gene's name in the first papers that linked it to disease (e.g. PMID 12736870);
+# a few unrelated papers use it too.
+relevance_terms = ["cdkl5", "stk9"]
+# GeneReviews (PMID 38603524) classifies the disorder as one of these.
+related_field = "developmental and epileptic encephalopathies"
+related_disorders = [
+    "Rett syndrome",                    # overlapping but distinct features: PMID 31618813
+    "FOXG1 syndrome",                   # with CDKL5 in the Rett natural history study: PMID 42563942
+    "PCDH19-related epilepsy",          # also an X-linked DEE: PMID 38612920
+    "STXBP1-related encephalopathy",    # like CDKL5, a reported cause of epileptic spasms:
+    "KCNQ2-related encephalopathy",     # both PMID 38540325
+]
+
+[watch]
+pubmed_query = '"CDKL5 deficiency disorder" OR CDKL5'
+europe_pmc_query = '(TITLE_ABS:"CDKL5 deficiency disorder" OR TITLE_ABS:CDKL5)'
+# The bare gene symbol returns mostly Dravet syndrome trials on ClinicalTrials.gov (108 records
+# against 26 for the disorder's name).
+condition = "CDKL5 deficiency disorder"
+# No organization of this disorder has a connector yet.
+organization_sources = []

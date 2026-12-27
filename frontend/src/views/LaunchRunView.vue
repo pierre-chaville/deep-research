@@ -4,11 +4,17 @@ import { RouterLink, useRouter } from 'vue-router'
 import { postJson } from '../api.js'
 import AsyncState from '../components/ui/AsyncState.vue'
 import ConfirmDialog from '../components/launch/ConfirmDialog.vue'
+import DiseaseSelect from '../components/disease/DiseaseSelect.vue'
+import { useDiseases } from '../components/disease/useDiseases.js'
 import { blockedReason, useLaunch } from '../components/launch/useLaunch.js'
 import { formatCost } from '../labels.js'
 
 const router = useRouter()
 const { status, error: statusError, refresh } = useLaunch()
+const { diseases, defaultDisease, diseaseName } = useDiseases()
+const disease = ref('')
+watch(defaultDisease, (value) => (disease.value ||= value), { immediate: true })
+const profile = computed(() => diseases.value.find((item) => item.id === disease.value))
 const question = ref('')
 const analogist = ref(true)
 const limits = reactive({ max_cost_usd: 2, max_minutes: 45, max_api_calls: 600, max_depth: 3, max_spawns: 24 })
@@ -31,6 +37,7 @@ const median = computed(() => (costs.value.length ? costs.value[Math.floor((cost
 const problems = computed(() => {
   const list = []
   const text = question.value.trim()
+  if (!profile.value) list.push('Choose a disease.')
   if (text.length < 10) list.push('Write the question in at least 10 characters.')
   if (text.length > 2000) list.push('Keep the question under 2000 characters.')
   if (status.value && limits.max_cost_usd > status.value.max_run_cost_usd) list.push(`The cost budget may not exceed ${formatCost(status.value.max_run_cost_usd)}.`)
@@ -45,7 +52,7 @@ async function launch() {
   busy.value = true
   error.value = ''
   try {
-    const launched = await postJson('/api/launch/research', { question: question.value.trim(), limits: { ...limits }, analogist: analogist.value }, 'Could not start the run.')
+    const launched = await postJson('/api/launch/research', { disease: disease.value, question: question.value.trim(), limits: { ...limits }, analogist: analogist.value }, 'Could not start the run.')
     await refresh()
     router.push(`/runs/${launched.key}`)
   } catch (failure) {
@@ -79,9 +86,14 @@ const fields = [
         <p v-if="blocked" role="alert" class="rounded-lg bg-amber-50 p-4 text-sm text-amber-950 dark:bg-amber-950/60 dark:text-amber-100">{{ blocked }}</p>
 
         <div>
+          <DiseaseSelect id="run-disease" v-model="disease" />
+          <p class="mt-1 text-sm text-emerald-950/70 dark:text-emerald-100/70">Sets the genes, relevance terms and related disorders the agent works with. It does not rewrite your question.</p>
+        </div>
+
+        <div>
           <label for="question" class="block font-semibold">Research question</label>
           <textarea id="question" v-model="question" rows="3" :class="input" maxlength="2000"
-            placeholder="For example: Are there studies focused on improving communication in adult women with Rett syndrome?" />
+            :placeholder="profile && `For example: Are there studies focused on improving communication in adults with ${profile.name}?`" />
           <p class="mt-1 text-sm text-amber-900 dark:text-amber-200">Do not include names or other details that could identify a patient: the question is sent to outside services.</p>
         </div>
 
@@ -95,7 +107,7 @@ const fields = [
             </div>
           </div>
           <label class="mt-4 flex items-center gap-2 text-sm">
-            <input v-model="analogist" type="checkbox" /> Offer the cross-disease analogist: it searches adjacent disorders (Angelman, Fragile X, CDKL5, SYNGAP1, MECP2 duplication); its evidence records the disorder actually studied, and the transfer to Rett syndrome is its interpretation
+            <input v-model="analogist" type="checkbox" /> Offer the cross-disease analogist: it searches related disorders<template v-if="profile"> ({{ profile.related_disorders.join(', ') }})</template>; its evidence records the disorder actually studied, and the transfer to {{ profile?.name ?? 'the chosen disease' }} is its interpretation
           </label>
         </fieldset>
 
@@ -127,6 +139,7 @@ const fields = [
       :busy="busy" :error="error" @close="reviewing = false" @confirm="launch">
       <p class="font-semibold">{{ question.trim() }}</p>
       <dl class="mt-3 grid grid-cols-2 gap-x-4 gap-y-1">
+        <dt>Disease</dt><dd class="font-semibold">{{ diseaseName(disease) }}</dd>
         <dt>Models</dt><dd class="font-mono text-xs">{{ status.models.orchestrator }} (orchestrator, critic) · {{ status.models.subagent }} (other sub-agents)</dd>
         <dt>Cost budget</dt><dd>{{ formatCost(limits.max_cost_usd) }}, hard stop at {{ formatCost(worstCase) }}</dd>
         <dt>Time limit</dt><dd>{{ limits.max_minutes }} min</dd>

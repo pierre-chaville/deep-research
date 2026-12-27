@@ -14,6 +14,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from ..diseases import DEFAULT_DISEASE
 from ..evaluation import RESULTS
 from ..models import Record
 from .records import Check, LedgerEntry, Plan, SearchLog, SpawnLog
@@ -27,6 +28,7 @@ READ_ERRORS = (OSError, ValueError, ValidationError, KeyError)
 
 class RunSummary(Record):
     run_id: str
+    disease: str  # disease profile ID
     question: str
     started_at: str
     status: str  # "finished", "active" or "unfinished" (no stop reason, no recent writes)
@@ -98,6 +100,7 @@ def _summary(ws: Workspace, results: Path) -> RunSummary:
         status = "active" if time.time() - last < ACTIVE_SECONDS else "unfinished"
     return RunSummary(
         run_id=ws.root.name,
+        disease=run.get("disease", DEFAULT_DISEASE),  # as in diseases.run_disease
         question=run.get("question", ""),
         started_at=str(run.get("started_at", "")),
         status=status,

@@ -72,6 +72,38 @@ def known_disease(
 Disease = Annotated[str | None, Depends(known_disease)]
 
 
+class DiseaseInfo(Record):
+    id: str
+    name: str
+    genes: list[str]
+    related_disorders: list[str]
+
+
+class DiseaseList(Record):
+    default: str = Field(description="Used by the API when a request names no disease.")
+    diseases: list[DiseaseInfo]
+
+
+@app.get("/api/diseases", response_model=DiseaseList)
+def get_diseases() -> DiseaseList:
+    try:
+        profiles = [load_disease(disease_id) for disease_id in list_diseases()]
+    except ValueError as error:  # names the invalid file
+        raise HTTPException(500, str(error)) from None
+    return DiseaseList(
+        default=DEFAULT_DISEASE,
+        diseases=[
+            DiseaseInfo(
+                id=profile.id,
+                name=profile.name,
+                genes=profile.genes,
+                related_disorders=profile.related_disorders,
+            )
+            for profile in profiles
+        ],
+    )
+
+
 class SearchResponse(Record):
     studies: list[SourceRecord]
     unavailable_sources: list[str]
@@ -652,7 +684,7 @@ def _checked_spent_today() -> float:
         ) from None
 
 
-def _watch_config(disease: str = DEFAULT_DISEASE) -> watch_runner.WatchConfig:
+def _watch_config(disease: str) -> watch_runner.WatchConfig:
     return watch_runner.load_config(load_disease(disease))
 
 
@@ -661,9 +693,9 @@ def _watch_worst_case(disease: str) -> float:
     return config.extraction_max_cost_usd + config.escalation_max_cost_usd * jobs.OVERRUN
 
 
-def _launch(kind: str, key: str, args: list[str], log, worst_case: float) -> jobs.Job:
+def _launch(kind: str, key: str, disease: str, args: list[str], log, worst_case: float) -> jobs.Job:
     try:
-        return jobs.JOBS.start(kind, key, args, log, worst_case)
+        return jobs.JOBS.start(kind, key, disease, args, log, worst_case)
     except jobs.LaunchError as error:
         raise HTTPException(error.status, str(error)) from None
     except OSError:
@@ -696,6 +728,7 @@ class LaunchStatus(Record):
     finished_run_costs: list[float] = Field(description="Actual cost of finished runs.")
     openrouter_key_set: bool
     database_set: bool
+    disease: str = Field(description="The disease the watch fields below are about.")
     current_week: str
     watch_worst_case_usd: float | None
     watch_limits: dict[str, Any] | None = Field(description="Extraction and escalation caps.")
@@ -704,7 +737,7 @@ class LaunchStatus(Record):
 
 
 @app.get("/api/launch", response_model=LaunchStatus)
-def launch_status() -> LaunchStatus:
+def launch_status(disease: WatchDisease) -> LaunchStatus:
     settings = _launch_settings()
     spent, spent_error = None, None
     try:
@@ -717,7 +750,7 @@ def launch_status() -> LaunchStatus:
         runs = []
     week = watch_runner.iso_week(datetime.now(UTC))
     try:
-        config = _watch_config()
+        config = _watch_config(disease)
         worst = config.extraction_max_cost_usd + config.escalation_max_cost_usd * jobs.OVERRUN
         watch_limits = {
             "extraction_max_records": config.extraction_max_records,
@@ -730,7 +763,7 @@ def launch_status() -> LaunchStatus:
     finished = None
     if url := database_url():
         try:
-            rows = watch_store.week_runs(url, DEFAULT_DISEASE, week)
+            rows = watch_store.week_runs(url, disease, week)
             finished = bool(rows and rows[0]["finished_at"])
         except psycopg.Error:
             finished = None
@@ -750,6 +783,7 @@ def launch_status() -> LaunchStatus:
         ],
         openrouter_key_set=bool(setting("OPENROUTER_API_KEY")),
         database_set=bool(database_url()),
+        disease=disease,
         current_week=week,
         watch_worst_case_usd=worst,
         watch_limits=watch_limits,
@@ -759,6 +793,7 @@ def launch_status() -> LaunchStatus:
 
 
 class ResearchLaunch(Record):
+    disease: str = DEFAULT_DISEASE
     question: str = Field(min_length=10, max_length=2000)
     limits: BudgetLimits
     analogist: bool = True
@@ -774,6 +809,7 @@ class Launched(Record):
 def launch_research(body: ResearchLaunch, settings: Launch) -> Launched:
     from .agents import orchestrator  # loads LangChain; only needed here
 
+    known_disease(body.disease)
     if body.limits.max_cost_usd > settings.max_run_cost_usd:
         raise HTTPException(
             422,
@@ -783,7 +819,7 @@ def launch_research(body: ResearchLaunch, settings: Launch) -> Launched:
     if not setting("OPENROUTER_API_KEY"):
         raise HTTPException(503, "Set OPENROUTER_API_KEY in .env to run the research agent.")
     try:
-        disease = load_disease(DEFAULT_DISEASE)
+        disease = load_disease(body.disease)
     except ValueError as error:
         raise HTTPException(500, str(error)) from None
     _refuse_if_busy()
@@ -801,7 +837,8 @@ def launch_research(body: ResearchLaunch, settings: Launch) -> Launched:
         runs=browse.RUNS,
     )
     run_id = ws.root.name
-    _launch("research", run_id, ["research", "launch", run_id], ws.path("process.log"), worst)
+    args = ["research", "launch", run_id]
+    _launch("research", run_id, disease.id, args, ws.path("process.log"), worst)
     return Launched(kind="research", key=run_id, max_cost_usd=worst)
 
 
@@ -823,7 +860,8 @@ def resume_research(run_id: RunId, settings: Launch) -> Launched:
         jobs.check_daily(settings, _checked_spent_today(), worst)
     except jobs.LaunchError as error:
         raise HTTPException(error.status, str(error)) from None
-    _launch("resume", run_id, ["research", "resume", run_id], ws.path("process.log"), worst)
+    args = ["research", "resume", run_id]
+    _launch("resume", run_id, summary.disease, args, ws.path("process.log"), worst)
     return Launched(kind="resume", key=run_id, max_cost_usd=worst)
 
 
@@ -859,7 +897,8 @@ def launch_watch(body: WatchLaunch, settings: Launch) -> Launched:
     except jobs.LaunchError as error:
         raise HTTPException(error.status, str(error)) from None
     log = watch_runner.run_folder(body.disease, week) / "process.log"
-    _launch("watch", week, ["watch", "run", "--disease", body.disease, "--week", week], log, worst)
+    args = ["watch", "run", "--disease", body.disease, "--week", week]
+    _launch("watch", week, body.disease, args, log, worst)
     return Launched(kind="watch", key=week, max_cost_usd=worst)
 
 

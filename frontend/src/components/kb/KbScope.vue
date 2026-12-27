@@ -1,24 +1,29 @@
 <script setup>
 // What the knowledge base holds. Counts cover stored records only, never the literature.
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { getJson } from '../../api.js'
 import AsyncState from '../ui/AsyncState.vue'
+import { useDiseases } from '../disease/useDiseases.js'
 import { dimensionLabels, formatDate, vocabularyLabel } from '../../labels.js'
 
+const props = defineProps({ disease: { type: String, default: '' } }) // '' covers all diseases
+const { diseaseName } = useDiseases()
 const stats = ref(null)
 const loading = ref(false)
 const error = ref('')
 
 async function load() {
-  if (loading.value) return
+  const wanted = props.disease // an answer for a disease no longer selected is dropped
   loading.value = true
   error.value = ''
   try {
-    stats.value = await getJson('/api/kb/stats', 'Could not load the knowledge-base counts.')
+    const query = wanted ? `?disease=${encodeURIComponent(wanted)}` : ''
+    const data = await getJson(`/api/kb/stats${query}`, 'Could not load the knowledge-base counts.')
+    if (wanted === props.disease) stats.value = data
   } catch (failure) {
-    error.value = failure.message
+    if (wanted === props.disease) error.value = failure.message
   } finally {
-    loading.value = false
+    if (wanted === props.disease) loading.value = false
   }
 }
 
@@ -28,12 +33,12 @@ const extraction = computed(() => stats.value && [
   { label: 'Quarantined only', count: stats.value.quarantined_only },
   { label: 'Not extracted yet', count: stats.value.not_extracted },
 ])
-onMounted(load)
+watch(() => props.disease, load, { immediate: true })
 </script>
 
 <template>
   <section class="rounded-xl border border-emerald-950/15 bg-white p-5 dark:border-emerald-100/20 dark:bg-[#182720]" aria-labelledby="scope-heading">
-    <h2 id="scope-heading" class="font-serif text-2xl">What is stored</h2>
+    <h2 id="scope-heading" class="font-serif text-2xl">What is stored{{ disease ? ` for ${diseaseName(disease)}` : '' }}</h2>
     <AsyncState :loading="loading" :error="error" loading-text="Loading counts…">
       <template v-if="stats">
         <p class="mt-2 text-sm text-emerald-950/70 dark:text-emerald-100/70">
@@ -51,6 +56,13 @@ onMounted(load)
             <dl class="mt-2 grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 text-sm">
               <template v-for="item in extraction" :key="item.label"><dt>{{ item.label }}</dt><dd>{{ item.count }}</dd></template>
             </dl>
+            <template v-if="!disease">
+              <h3 class="mt-4 font-semibold">Studies by disease</h3>
+              <p class="text-sm text-emerald-950/70 dark:text-emerald-100/70">What they were collected for; a study can count for several.</p>
+              <dl class="mt-2 grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 text-sm">
+                <template v-for="item in stats.by_disease" :key="item.disease"><dt>{{ diseaseName(item.disease) }}</dt><dd>{{ item.studies }}</dd></template>
+              </dl>
+            </template>
             <h3 class="mt-4 font-semibold">Studies by source</h3>
             <dl class="mt-2 grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 text-sm">
               <template v-for="item in stats.by_source" :key="item.source"><dt>{{ item.source }}</dt><dd>{{ item.studies }}</dd></template>

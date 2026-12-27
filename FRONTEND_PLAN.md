@@ -77,6 +77,7 @@ Decisions (December 2026): $5 per run and $10 per day by default, one job at a t
 - The cost shown is the worst case and the actual cost of finished runs, never a prediction. A dialog confirms each start, listing the limits, models and outside services, with a warning not to include patient details.
 - Writes are accepted only from this computer and only with the `X-Gene-Research-Request` header (a foreign site cannot send it without a CORS preflight, which the API does not answer). Scoring a run (`/api/eval/score`) is local and free, so it needs the header but not the flag.
 - Views: `/runs/new`; Resume, Stop and the process log on a run's page; Run week on `/watch`; Score this run on a run's overview.
+- Disease choice: `GET /api/diseases` lists the profiles; the knowledge base, watch and launch endpoints take a `disease`.
 - Endpoints: `GET /api/launch`, `POST /api/launch/research`, `POST /api/launch/research/{run_id}/resume`, `POST /api/launch/watch`, `POST /api/launch/stop`, `POST /api/eval/score`, `GET /api/runs/{run_id}/log`, `GET /api/watch/weeks/{week}/log`.
 
 Original outline:

@@ -1,10 +1,15 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { Disclosure, DisclosureButton, DisclosurePanel } from '@headlessui/vue'
 import { getJson } from '../api.js'
+import DiseaseSelect from '../components/disease/DiseaseSelect.vue'
+import { useDiseases } from '../components/disease/useDiseases.js'
 import StudyExtraction from '../components/StudyExtraction.vue'
 
-const example = 'Rett syndrome AND (communication OR eye gaze) AND adult'
+const { defaultDisease, diseaseName } = useDiseases()
+const disease = ref('')
+watch(defaultDisease, (value) => (disease.value ||= value), { immediate: true })
+const example = computed(() => `${diseaseName(disease.value)} AND (communication OR eye gaze) AND adult`)
 const query = ref('')
 const source = ref('all')
 const results = ref(null)
@@ -19,6 +24,7 @@ async function search() {
   error.value = ''
   try {
     const params = new URLSearchParams({ q: query.value.trim(), source: source.value })
+    if (disease.value) params.set('disease', disease.value)
     results.value = await getJson('/api/literature?' + params, 'Search failed.')
   } catch (failure) {
     error.value = failure.message
@@ -31,14 +37,16 @@ async function search() {
 <template>
   <main class="mx-auto max-w-5xl px-6 py-12 sm:py-18">
     <h1 class="font-serif text-5xl tracking-tight sm:text-6xl">Literature search</h1>
-    <p class="mt-4 max-w-xl text-lg text-emerald-950/75 dark:text-emerald-100/80">Find Rett syndrome publications and trial records, then open the original sources.</p>
+    <p class="mt-4 max-w-xl text-lg text-emerald-950/75 dark:text-emerald-100/80">Find publications and trial records about a genetic disease, then open the original sources.</p>
 
     <form class="mt-9 rounded-2xl border border-emerald-950/15 bg-white p-5 sm:p-7 dark:border-emerald-100/20 dark:bg-[#182720]" @submit.prevent="search">
-      <label for="query" class="block font-semibold">Search terms</label>
+      <DiseaseSelect id="search-disease" v-model="disease" />
+      <p class="mt-1 text-sm text-emerald-950/70 dark:text-emerald-100/70">The records found are saved to the knowledge base under this disease. It is not added to your search terms: name it there.</p>
+      <label for="query" class="mt-5 block font-semibold">Search terms</label>
       <input id="query" v-model="query" required minlength="2" maxlength="400"
         class="mt-2 w-full rounded-lg border border-emerald-950/30 px-4 py-3 dark:border-emerald-100/35 dark:bg-[#101a16]"
-        placeholder="Rett syndrome and adult communication">
-      <button type="button" class="mt-3 text-left text-sm text-emerald-800 underline underline-offset-4 dark:text-emerald-300" @click="query = example">
+        :placeholder="disease && `${diseaseName(disease)} and adult communication`">
+      <button v-if="disease" type="button" class="mt-3 text-left text-sm text-emerald-800 underline underline-offset-4 dark:text-emerald-300" @click="query = example">
         Use the adult communication example
       </button>
       <div class="mt-6 flex flex-wrap items-end justify-between gap-4">

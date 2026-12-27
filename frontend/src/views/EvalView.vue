@@ -5,10 +5,12 @@ import { getJson } from '../api.js'
 import AsyncState from '../components/ui/AsyncState.vue'
 import Badge from '../components/ui/Badge.vue'
 import { describeCheck, runStarted, tableMetrics, trend } from '../components/eval/metrics.js'
+import { useDiseases } from '../components/disease/useDiseases.js'
 import { formatCost, formatDate, humanize } from '../labels.js'
 
 const route = useRoute()
 const router = useRouter()
+const { diseaseName } = useDiseases()
 const overview = ref(null)
 const loading = ref(false)
 const error = ref('')
@@ -70,6 +72,7 @@ const trendText = { better: '▲ better than the previous score', worse: '▼ wo
                 class="rounded-xl border border-emerald-950/15 bg-white p-5 dark:border-emerald-100/20 dark:bg-[#182720]">
                 <div class="flex flex-wrap items-center gap-2">
                   <h3 class="font-mono text-lg font-semibold">{{ scenario.name }}</h3>
+                  <Badge>{{ diseaseName(scenario.disease) }}</Badge>
                   <Badge v-if="latest(scenario.name)" :tone="latest(scenario.name).passed ? 'good' : 'bad'">
                     Latest score {{ latest(scenario.name).passed ? 'passed' : 'failed' }}
                   </Badge>

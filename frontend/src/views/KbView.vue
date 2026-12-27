@@ -3,6 +3,8 @@ import { computed, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { getJson } from '../api.js'
 import AsyncState from '../components/ui/AsyncState.vue'
+import DiseaseSelect from '../components/disease/DiseaseSelect.vue'
+import { diseaseQuery, queryDisease, useDiseases } from '../components/disease/useDiseases.js'
 import KbFilters from '../components/kb/KbFilters.vue'
 import KbHitCard from '../components/kb/KbHitCard.vue'
 import KbScope from '../components/kb/KbScope.vue'
@@ -13,6 +15,8 @@ const route = useRoute()
 const router = useRouter()
 
 // The form mirrors the URL, so a search can be bookmarked or shared.
+const { diseaseName } = useDiseases()
+const disease = ref('') // '' searches all diseases
 const text = ref('')
 const semantic = ref(true)
 const filters = ref({})
@@ -25,11 +29,12 @@ const canSearch = computed(() => text.value.trim().length >= 2 || Object.keys(ac
 const searchedLabel = computed(() => {
   if (!result.value) return ''
   const parts = Object.entries(result.value.searched).map(([name, value]) =>
-    name === 'text' ? `text “${value}”` : `${dimensionLabels[name]}: ${vocabularyLabel(name, value)}`)
+    name === 'text' ? `text “${value}”` : name === 'disease' ? `studies collected for ${diseaseName(value)}` : `${dimensionLabels[name]}: ${vocabularyLabel(name, value)}`)
   return parts.join(', ')
 })
 
 function readQuery(query) {
+  disease.value = queryDisease(query)
   text.value = typeof query.q === 'string' ? query.q : ''
   semantic.value = query.semantic !== '0'
   filters.value = Object.fromEntries(DIMENSIONS.filter((name) => typeof query[name] === 'string').map((name) => [name, query[name]]))
@@ -37,7 +42,7 @@ function readQuery(query) {
 
 function submit() {
   if (!canSearch.value || loading.value) return
-  const query = { ...activeFilters.value }
+  const query = { ...activeFilters.value, ...diseaseQuery(disease.value) }
   if (text.value.trim()) query.q = text.value.trim()
   if (!semantic.value) query.semantic = '0'
   router.push({ query })
@@ -49,7 +54,7 @@ async function search() {
   error.value = ''
   result.value = null
   try {
-    const params = new URLSearchParams({ ...activeFilters.value, semantic: String(semantic.value) })
+    const params = new URLSearchParams({ ...activeFilters.value, ...diseaseQuery(disease.value), semantic: String(semantic.value) })
     if (text.value.trim()) params.set('q', text.value.trim())
     result.value = await getJson('/api/kb/search?' + params, 'The knowledge-base search failed.')
   } catch (failure) {
@@ -71,11 +76,12 @@ watch(() => route.query, (query) => {
     <h1 class="font-serif text-5xl tracking-tight">Knowledge base</h1>
     <p class="mt-4 max-w-3xl text-lg text-emerald-950/75 dark:text-emerald-100/80">
       Search the studies saved so far and their extracted evidence. Unlike the literature search, this does not query PubMed or the registries: it covers stored records only.
-      <RouterLink to="/kb/compare" class="underline underline-offset-4">Compare studies in a matrix</RouterLink>.
+      <RouterLink :to="{ path: '/kb/compare', query: diseaseQuery(disease) }" class="underline underline-offset-4">Compare studies in a matrix</RouterLink>.
     </p>
 
     <form class="mt-8 rounded-2xl border border-emerald-950/15 bg-white p-5 sm:p-7 dark:border-emerald-100/20 dark:bg-[#182720]" @submit.prevent="submit">
-      <label for="kb-text" class="block font-semibold">Search text</label>
+      <DiseaseSelect id="kb-disease" v-model="disease" allow-all />
+      <label for="kb-text" class="mt-5 block font-semibold">Search text</label>
       <input id="kb-text" v-model="text" type="search" maxlength="400" placeholder="eye-gaze communication in adults"
         class="mt-2 w-full rounded-lg border border-emerald-950/30 px-4 py-3 dark:border-emerald-100/35 dark:bg-[#101a16]">
       <label class="mt-3 flex items-start gap-2 text-sm">
@@ -106,6 +112,6 @@ watch(() => route.query, (query) => {
       </AsyncState>
     </section>
 
-    <div class="mt-10"><KbScope /></div>
+    <div class="mt-10"><KbScope :disease="disease" /></div>
   </main>
 </template>

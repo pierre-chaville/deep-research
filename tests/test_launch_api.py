@@ -16,7 +16,7 @@ from unittest import mock
 from fastapi.testclient import TestClient
 from test_runs_api import RUN_ID, SEARCH, make_run
 
-from gene_research import api, evaluation, jobs
+from gene_research import api, diseases, evaluation, jobs
 from gene_research.agents import browse
 from gene_research.watch import runner
 
@@ -65,6 +65,11 @@ class LaunchApiTests(unittest.TestCase):
         (self.root / "scenarios" / "synthetic.toml").write_text(
             'name = "synthetic"\nquestion = "Synthetic?"\n\n[checks]\nmin_ledger_entries = 1\n'
         )
+        # Two profiles: the real default and a copy of it under a synthetic ID.
+        profile = (diseases.DISEASES / "rett.toml").read_bytes()
+        (self.root / "diseases").mkdir()
+        for name in ("rett", "other"):
+            (self.root / "diseases" / f"{name}.toml").write_bytes(profile)
         env = {
             "GENE_RESEARCH_WEB_LAUNCH": "1",
             "OPENROUTER_API_KEY": "synthetic-key",
@@ -74,6 +79,7 @@ class LaunchApiTests(unittest.TestCase):
         for patcher in (
             mock.patch.dict(os.environ, env),
             mock.patch.object(jobs, "JOBS", jobs.Jobs(spawner)),
+            mock.patch.object(diseases, "DISEASES", self.root / "diseases"),
             mock.patch.object(browse, "RUNS", self.root),
             mock.patch.object(browse, "RESULTS", self.root / "results"),
             mock.patch.object(evaluation, "RESULTS", self.root / "results"),
@@ -129,6 +135,7 @@ class LaunchApiTests(unittest.TestCase):
         self.assertEqual(self.spawned, [["research", "launch", run_id]])
         meta = json.loads((self.root / run_id / "run.json").read_text())
         self.assertEqual((meta["question"], meta["limits"]["max_cost_usd"]), (QUESTION, 2.0))
+        self.assertEqual(meta["disease"], "rett")  # the default
 
         status = self.client.get("/api/launch").json()
         self.assertTrue(status["job"]["running"])
@@ -141,6 +148,35 @@ class LaunchApiTests(unittest.TestCase):
         stopped = self.client.post("/api/launch/stop", headers=HEADERS).json()
         self.assertFalse(stopped["running"])
         self.assertEqual(self.client.post("/api/launch/stop", headers=HEADERS).status_code, 409)
+
+    def test_the_chosen_disease_reaches_the_run_and_its_job(self):
+        self.assertEqual(self.start(disease="missing").status_code, 422)
+        self.assertEqual(self.spawned, [])
+        response = self.start(disease="other")
+        self.assertEqual(response.status_code, 200, response.json())
+        run_id = response.json()["key"]
+        meta = json.loads((self.root / run_id / "run.json").read_text())
+        self.assertEqual(meta["disease"], "other")
+        self.assertEqual(self.client.get("/api/launch").json()["job"]["disease"], "other")
+        [run] = self.client.get("/api/runs").json()
+        self.assertEqual((run["run_id"], run["disease"]), (run_id, "other"))
+
+    def test_launch_status_is_about_the_chosen_disease(self):
+        finished = [{"finished_at": "2026-12-01T12:00:00Z"}]
+        with (
+            mock.patch.object(api, "database_url", return_value="postgresql://synthetic"),
+            mock.patch.object(api.watch_store, "extraction_cost_since", return_value=0.0),
+            mock.patch.object(
+                api.watch_store,
+                "week_runs",
+                side_effect=lambda url, disease, week: finished if disease == "rett" else [],
+            ),
+        ):
+            default = self.client.get("/api/launch").json()
+            other = self.client.get("/api/launch?disease=other").json()
+        self.assertEqual((default["disease"], default["watch_week_finished"]), ("rett", True))
+        self.assertEqual((other["disease"], other["watch_week_finished"]), ("other", False))
+        self.assertEqual(self.client.get("/api/launch?disease=missing").status_code, 422)
 
     def test_ceilings_per_run_and_per_day(self):
         too_much = self.start(limits=LIMITS | {"max_cost_usd": 6})

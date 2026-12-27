@@ -6,10 +6,12 @@ import IdentifierLink from '../ui/IdentifierLink.vue'
 import MeterBar from '../ui/MeterBar.vue'
 import NotReported from '../ui/NotReported.vue'
 import ScoreRun from '../launch/ScoreRun.vue'
+import { useDiseases } from '../disease/useDiseases.js'
 import { formatCost, formatDate, formatDuration } from '../../labels.js'
 
 const props = defineProps({ detail: { type: Object, required: true } })
 const emit = defineEmits(['changed'])
+const { diseaseName } = useDiseases()
 const budget = computed(() => props.detail.budget)
 const limits = computed(() => budget.value.limits ?? props.detail.run.limits ?? {})
 const fractions = computed(() => budget.value.fractions ?? {})
@@ -40,6 +42,7 @@ const metricLabels = {
     <section class="rounded-xl border border-emerald-950/15 bg-white p-5 dark:border-emerald-100/20 dark:bg-[#182720]" aria-labelledby="run-facts">
       <h2 id="run-facts" class="font-serif text-2xl">Run</h2>
       <dl class="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
+        <dt class="font-semibold">Disease</dt><dd>{{ diseaseName(detail.summary.disease) }}</dd>
         <dt class="font-semibold">Started</dt><dd>{{ formatDate(detail.run.started_at) ?? detail.run.started_at }}</dd>
         <dt class="font-semibold">Stop reason</dt><dd>{{ detail.summary.stop_reason ?? 'none yet' }}</dd>
         <dt class="font-semibold">Report</dt><dd>{{ detail.summary.report_accepted ? 'Checked and accepted' : 'Not accepted: the run ended with the fallback report, or has not finished' }}</dd>
@@ -84,7 +87,7 @@ const metricLabels = {
           <li v-for="(passed, check) in score.checks" :key="check"><Badge :tone="passed ? 'good' : 'bad'">{{ check }}: {{ passed ? 'pass' : 'fail' }}</Badge></li>
         </ul>
       </div>
-      <ScoreRun v-if="detail.summary.status === 'finished'" :run-id="detail.summary.run_id" @scored="emit('changed')" />
+      <ScoreRun v-if="detail.summary.status === 'finished'" :run-id="detail.summary.run_id" :disease="detail.summary.disease" @scored="emit('changed')" />
     </section>
 
     <section v-if="detail.ingest_candidates.length" class="rounded-xl border border-emerald-950/15 bg-white p-5 lg:col-span-2 dark:border-emerald-100/20 dark:bg-[#182720]" aria-labelledby="run-ingest">

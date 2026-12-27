@@ -58,6 +58,7 @@ class EvalApiTests(unittest.TestCase):
     def test_overview_lists_scenarios_and_results(self):
         overview = self.client.get("/api/eval").json()
         [scenario] = overview["scenarios"]
+        self.assertEqual(scenario["disease"], "rett")  # the scenario file names none
         self.assertEqual(
             (scenario["name"], scenario["checks"]["min_ledger_entries"]), ("synthetic", 3)
         )

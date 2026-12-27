@@ -1,14 +1,29 @@
 <script setup>
-import { onMounted, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
+import { computed, ref, watch } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { getJson } from '../api.js'
 import AsyncState from '../components/ui/AsyncState.vue'
 import Badge from '../components/ui/Badge.vue'
+import DiseaseSelect from '../components/disease/DiseaseSelect.vue'
+import { diseaseQuery, queryDisease, useDiseases } from '../components/disease/useDiseases.js'
 import SourceHealth from '../components/watch/SourceHealth.vue'
 import WatchEvents from '../components/watch/WatchEvents.vue'
 import WatchLaunch from '../components/launch/WatchLaunch.vue'
 import { eventStatusLabels, formatCost, formatDate, humanize, publicationLabels, weekStatusLabels } from '../labels.js'
 
+const route = useRoute()
+const router = useRouter()
+const { defaultDisease, diseaseName } = useDiseases()
+// The disease is in the URL; without one the API answers for the default.
+const disease = computed(() => queryDisease(route.query))
+const selected = computed({
+  get: () => disease.value || defaultDisease.value,
+  set: (value) => router.push({ query: { disease: value } }),
+})
+const params = (values) => {
+  const text = new URLSearchParams({ ...diseaseQuery(disease.value), ...values }).toString()
+  return text && `?${text}`
+}
 const overview = ref(null)
 const loading = ref(false)
 const error = ref('')
@@ -18,29 +33,31 @@ const eventsLoading = ref(false)
 const eventsError = ref('')
 
 async function load() {
-  if (loading.value) return
+  const wanted = disease.value // an answer for a disease no longer selected is dropped
   loading.value = true
   error.value = ''
   try {
-    overview.value = await getJson('/api/watch/weeks', 'Could not load the weekly watch.')
+    const data = await getJson(`/api/watch/weeks${params()}`, 'Could not load the weekly watch.')
+    if (wanted === disease.value) overview.value = data
   } catch (failure) {
-    error.value = failure.message
+    if (wanted === disease.value) error.value = failure.message
   } finally {
-    loading.value = false
+    if (wanted === disease.value) loading.value = false
   }
 }
 
 async function loadEvents() {
-  if (eventsLoading.value) return
+  const query = params(eventStatus.value ? { status: eventStatus.value } : {})
+  const stale = () => query !== params(eventStatus.value ? { status: eventStatus.value } : {})
   eventsLoading.value = true
   eventsError.value = ''
   try {
-    const query = eventStatus.value ? `?status=${encodeURIComponent(eventStatus.value)}` : ''
-    events.value = await getJson(`/api/watch/events${query}`, 'Could not load the materiality events.')
+    const data = await getJson(`/api/watch/events${query}`, 'Could not load the materiality events.')
+    if (!stale()) events.value = data
   } catch (failure) {
-    eventsError.value = failure.message
+    if (!stale()) eventsError.value = failure.message
   } finally {
-    eventsLoading.value = false
+    if (!stale()) eventsLoading.value = false
   }
 }
 
@@ -49,10 +66,12 @@ const newTotal = (week) => (week.new_records ? Object.values(week.new_records).r
 const eventTotal = (week) => (week.events ? Object.values(week.events).reduce((sum, n) => sum + n, 0) : null)
 const classLabel = (name) => (name === 'unclassified' ? 'Unclassified' : publicationLabels[name] ?? humanize(name))
 
-onMounted(() => {
+watch(disease, () => {
+  overview.value = null
+  events.value = []
   load()
   loadEvents()
-})
+}, { immediate: true })
 watch(eventStatus, loadEvents)
 </script>
 
@@ -61,13 +80,15 @@ watch(eventStatus, loadEvents)
     <h1 class="font-serif text-5xl tracking-tight">Weekly watch</h1>
     <p class="mt-4 max-w-2xl text-lg text-emerald-950/75 dark:text-emerald-100/80">
       What each weekly run retrieved and detected: new records by evidence class, registry changes, rule matches and the research runs they triggered.
-      Run a week here or with <code class="font-mono text-base">python -m gene_research watch run</code>.
+      Run a week here or with <code class="font-mono text-base">python -m gene_research watch run --disease {{ selected || '&lt;id&gt;' }}</code>.
     </p>
-    <div class="mt-5"><WatchLaunch @changed="load(); loadEvents()" /></div>
+    <DiseaseSelect id="watch-disease" v-model="selected" class="mt-5" />
+    <p class="mt-1 text-sm text-emerald-950/70 dark:text-emerald-100/70">Each disease has its own weeks, watermarks and budget.</p>
+    <div class="mt-5"><WatchLaunch :disease="disease" @changed="load(); loadEvents()" /></div>
 
     <div class="mt-8">
     <AsyncState :loading="loading && !overview" :error="error" :empty="overview && !overview.weeks.length"
-      loading-text="Loading the watch weeks…" empty-text="No watch week has been recorded yet.">
+      loading-text="Loading the watch weeks…" :empty-text="`No watch week has been recorded yet for ${diseaseName(selected)}.`">
       <template v-if="overview">
         <section aria-labelledby="timeline-heading">
           <h2 id="timeline-heading" class="font-serif text-3xl">Weeks</h2>
@@ -78,7 +99,7 @@ watch(eventStatus, loadEvents)
               <article class="rounded-xl border border-emerald-950/15 bg-white p-5 dark:border-emerald-100/20 dark:bg-[#182720]">
                 <div class="flex flex-wrap items-center gap-2">
                   <h3 class="font-serif text-2xl">
-                    <RouterLink :to="`/watch/${week.week}`" class="underline decoration-emerald-900/35 underline-offset-4 hover:decoration-current dark:decoration-emerald-200/50">{{ week.week }}</RouterLink>
+                    <RouterLink :to="{ path: `/watch/${week.week}`, query: { disease: week.disease } }" class="underline decoration-emerald-900/35 underline-offset-4 hover:decoration-current dark:decoration-emerald-200/50">{{ week.week }}</RouterLink>
                   </h3>
                   <Badge :tone="statusTone(week)">{{ weekStatusLabels[week.status] ?? week.status }}</Badge>
                   <Badge v-if="week.baseline">Baseline week for trials</Badge>
@@ -159,7 +180,7 @@ watch(eventStatus, loadEvents)
       </p>
       <AsyncState :loading="eventsLoading && !events.length" :error="eventsError" :empty="!events.length"
         loading-text="Loading rule matches…" :empty-text="eventStatus ? 'No rule match with this status.' : 'No rule has matched in any recorded week.'">
-        <WatchEvents :events="events" show-week />
+        <WatchEvents :events="events" :disease="disease" show-week />
       </AsyncState>
     </section>
   </main>

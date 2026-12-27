@@ -6,8 +6,10 @@ import AsyncState from '../components/ui/AsyncState.vue'
 import Badge from '../components/ui/Badge.vue'
 import JobPanel from '../components/launch/JobPanel.vue'
 import { useLaunch } from '../components/launch/useLaunch.js'
+import { useDiseases } from '../components/disease/useDiseases.js'
 import { formatCost, formatDate, statusLabels } from '../labels.js'
 
+const { diseaseName } = useDiseases()
 const runs = ref([])
 const loading = ref(false)
 const error = ref('')
@@ -54,6 +56,7 @@ onMounted(() => {
             class="rounded-xl border border-emerald-950/15 bg-white p-5 dark:border-emerald-100/20 dark:bg-[#182720]">
             <div class="flex flex-wrap items-center gap-2 text-sm text-emerald-950/75 dark:text-emerald-100/80">
               <Badge :tone="statusTone(run)">{{ statusLabels[run.status] ?? run.status }}</Badge>
+              <Badge>{{ diseaseName(run.disease) }}</Badge>
               <span>{{ formatDate(run.started_at) ?? run.run_id }}</span>
               <span class="font-mono">{{ run.run_id }}</span>
               <Badge v-if="run.seeded_by">Started by {{ run.seeded_by }}</Badge>

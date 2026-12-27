@@ -1,26 +1,32 @@
 // Launch status shared by the pages that start, resume or stop jobs: whether launching is on,
-// the spending ceilings, today's spend and the job this API started last.
+// the spending ceilings, today's spend and the job this API started last. The watch fields are
+// about `status.disease`: the one asked for, or the default.
 import { ref } from 'vue'
 import { getJson } from '../../api.js'
 
 const status = ref(null)
 const error = ref('')
-let pending = null
+let latest = null // the last request: an older one that answers later is ignored
 
 export function useLaunch() {
-  async function refresh() {
-    pending ??= getJson('/api/launch', 'Could not load the launch settings.')
+  function refresh(disease = '') {
+    if (latest?.disease === disease) return latest.promise
+    const request = { disease }
+    latest = request
+    const query = disease ? `?disease=${encodeURIComponent(disease)}` : ''
+    request.promise = getJson(`/api/launch${query}`, 'Could not load the launch settings.')
       .then((data) => {
+        if (latest !== request) return
         status.value = data
         error.value = ''
       })
       .catch((failure) => {
-        error.value = failure.message
+        if (latest === request) error.value = failure.message
       })
       .finally(() => {
-        pending = null
+        if (latest === request) latest = null
       })
-    return pending
+    return request.promise
   }
   return { status, error, refresh }
 }

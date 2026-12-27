@@ -350,10 +350,11 @@ def cmd_research_status(args, parser) -> None:
         except FileNotFoundError as error:
             parser.error(str(error))
         state, budget = ws.state(), ws.read_json("budget.json", {})
+        run = ws.read_json("run.json")
         print(
-            f"{run_id}\twaves {len(state['waves'])}\tentries {len(ws.ledger())}\t"
+            f"{run_id}\t{run.get('disease', DEFAULT_DISEASE)}\twaves {len(state['waves'])}\tentries {len(ws.ledger())}\t"
             f"checks {len(ws.checks())}\tcost ${budget.get('cost_usd', 0):.4f}\t"
-            f"{state['stop_reason'] or 'not finished'}\t{ws.read_json('run.json')['question']}"
+            f"{state['stop_reason'] or 'not finished'}\t{run['question']}"
         )
 
 

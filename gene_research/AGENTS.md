@@ -89,7 +89,7 @@ Keep this split when adding features. A new external source is a new module in `
 - `config/materiality.toml` may use `{disease}` and `{genes}`, which `load_rules(disease)` fills in. `config/watch.toml` holds only what every disease shares.
 - Never default an evidence `condition` to the run's disease: it names what the source studied.
 - `save_studies(url, records, disease)` links every stored study to the disease it was collected for (`study_disease`, migration 009). It records why the study is here, not what it is about, and a study can have several. `kb.query`, `kb.compare`, `kb.stats` and `snapshots_to_extract` take `disease=None` for all diseases.
-- The API takes an optional `disease`; the watch and launch routes fall back to `DEFAULT_DISEASE`. The web app does not send one yet.
+- The API takes an optional `disease`; the watch and launch routes fall back to `DEFAULT_DISEASE`. `/api/diseases` lists the profiles for the web app's selectors; every file in `config/diseases/` appears there, drafts included.
 - Migrations rerun in full: a backfill must only touch rows that no later write could have produced.
 - Do not add a profile from memory: check its gene symbols, synonyms and queries against a source, and have a person review it.
 

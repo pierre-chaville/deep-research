@@ -3,8 +3,11 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from gene_research import diseases
+from fastapi.testclient import TestClient
+
+from gene_research import api, diseases
 from gene_research.agents import prompts
 from gene_research.agents.orchestrator import ROLES
 from gene_research.diseases import list_diseases, load_disease, run_disease
@@ -43,6 +46,29 @@ class DiseaseTests(unittest.TestCase):
                 disease = load_disease(disease_id)
                 self.assertTrue(load_config(disease).sources)
                 self.assertTrue(load_rules(disease))
+
+    def test_the_api_lists_the_profiles_and_names_an_invalid_one(self):
+        client = TestClient(api.app)
+        with mock.patch.object(diseases, "DISEASES", self.root):
+            listed = client.get("/api/diseases")
+            self.write("name = ", "broken")
+            broken = client.get("/api/diseases")
+        self.assertEqual(
+            listed.json(),
+            {
+                "default": "rett",
+                "diseases": [
+                    {
+                        "id": "synthetic",
+                        "name": "Synthetic disorder",
+                        "genes": ["SYNG1", "SYNG2"],
+                        "related_disorders": ["Other synthetic disorder"],
+                    }
+                ],
+            },
+        )
+        self.assertEqual(broken.status_code, 500)
+        self.assertIn("broken.toml", broken.json()["detail"])
 
     def test_unknown_and_invalid_profiles_are_refused(self):
         for bad in ("missing", "../synthetic", "Synthetic", ""):

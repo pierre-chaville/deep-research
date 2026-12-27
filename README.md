@@ -1,6 +1,6 @@
 # Genetic Disease Research Assistant
 
-An evidence-grounded literature research tool for genetic diseases. Rett syndrome is the first, and so far the only, disease with a profile. It is research assistance, not clinical advice.
+An evidence-grounded literature research tool for genetic diseases. Rett syndrome and CDKL5 deficiency disorder have a profile. It is research assistance, not clinical advice.
 
 The first increment provides a web search across PubMed, Europe PMC, and ClinicalTrials.gov. See [the architecture proposal](ARCHITECTURE.md) for the planned deep research, knowledge base, and weekly watch.
 
@@ -93,7 +93,7 @@ The research agent (Module A) decomposes a question into sub-questions, dispatch
 .venv/Scripts/python -m gene_research eval score 20261223T101500Z-a1b2c3 --scenario adult-communication
 ```
 
-- `--disease` selects a disease profile from `config/diseases/` (default `rett`). The profile supplies the disease name, genes, relevance terms and related disorders used in the prompts and the ranking of leads. The web app uses the Rett profile only for now.
+- `--disease` selects a disease profile from `config/diseases/` (default `rett`). The profile supplies the disease name, genes, relevance terms and related disorders used in the prompts and the ranking of leads. The web app offers the same choice on its search, knowledge base, weekly watch and research run pages.
 - Models: `GENE_RESEARCH_MODEL_ORCHESTRATOR` (orchestrator and critic, default `openai/gpt-6.2-sol`) and `GENE_RESEARCH_MODEL_SUBAGENT` (other sub-agents, default `openai/gpt-6-luna`) through OpenRouter.
 - Everything a run produces is in `runs/<run_id>/` (git-ignored): the plan and its revision log, the evidence ledger, adversarial checks, the search log, the citation graph, sub-agent notes and `report.md`.
 - Every quote in the ledger is verified against the stored source text. The report cites ledger entries; references, the search log and the unexplored frontier are rendered from the run files, and model interpretation is labeled. If the agent cannot finish a checked report, a deterministic report of the verified evidence is written instead.

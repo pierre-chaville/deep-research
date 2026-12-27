@@ -1,17 +1,21 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
 import { Disclosure, DisclosureButton, DisclosurePanel } from '@headlessui/vue'
 import { getJson } from '../api.js'
 import AsyncState from '../components/ui/AsyncState.vue'
 import Badge from '../components/ui/Badge.vue'
 import IdentifierLink from '../components/ui/IdentifierLink.vue'
 import MarkdownView from '../components/ui/MarkdownView.vue'
+import { diseaseQuery, queryDisease, useDiseases } from '../components/disease/useDiseases.js'
 import WatchEvents from '../components/watch/WatchEvents.vue'
 import WatchRecordList from '../components/watch/WatchRecordList.vue'
 import { formatCost, formatDate, humanize, relationLabels, weekStatusLabels } from '../labels.js'
 
 const props = defineProps({ week: { type: String, required: true } })
+const route = useRoute()
+const { diseaseName } = useDiseases()
+const disease = computed(() => queryDisease(route.query)) // '' is the API's default
 const detail = ref(null)
 const loading = ref(false)
 const error = ref('')
@@ -25,20 +29,24 @@ const classes = [
 ]
 
 async function load() {
-  if (loading.value) return
+  const wanted = `${disease.value} ${props.week}` // an answer for another week is dropped
+  const stale = () => wanted !== `${disease.value} ${props.week}`
   loading.value = true
   error.value = ''
   detail.value = null
   try {
-    detail.value = await getJson(`/api/watch/weeks/${encodeURIComponent(props.week)}`, `Could not load watch week ${props.week}.`)
+    const query = new URLSearchParams(diseaseQuery(disease.value))
+    const data = await getJson(`/api/watch/weeks/${encodeURIComponent(props.week)}?${query}`, `Could not load watch week ${props.week}.`)
+    if (stale()) return
+    detail.value = data
     document.title = `Watch ${props.week} · Genetic Disease Research Assistant`
   } catch (failure) {
-    error.value = failure.message
+    if (!stale()) error.value = failure.message
   } finally {
-    loading.value = false
+    if (!stale()) loading.value = false
   }
 }
-watch(() => props.week, load, { immediate: true })
+watch([() => props.week, disease], load, { immediate: true })
 
 const summary = computed(() => detail.value?.summary)
 const byClass = (status) => detail.value.new_records.filter((item) => item.publication_status === status)
@@ -67,11 +75,12 @@ const muted = 'text-sm text-emerald-950/70 dark:text-emerald-100/70'
 
 <template>
   <main class="mx-auto max-w-6xl px-6 py-10">
-    <p class="text-sm"><RouterLink to="/watch" class="underline underline-offset-4">Weekly watch</RouterLink></p>
+    <p class="text-sm"><RouterLink :to="{ path: '/watch', query: diseaseQuery(disease) }" class="underline underline-offset-4">Weekly watch</RouterLink></p>
     <AsyncState :loading="loading" :error="error" loading-text="Loading the week…">
       <template v-if="detail">
         <div class="mt-3 flex flex-wrap items-center gap-3">
           <h1 class="font-serif text-4xl tracking-tight">Week {{ week }}</h1>
+          <Badge>{{ diseaseName(summary.disease) }}</Badge>
           <Badge :tone="summary.status === 'finished' ? 'good' : summary.status === 'failed' ? 'bad' : 'neutral'">{{ weekStatusLabels[summary.status] ?? summary.status }}</Badge>
           <Badge v-if="summary.baseline">Baseline week for trials</Badge>
         </div>
@@ -127,7 +136,7 @@ const muted = 'text-sm text-emerald-950/70 dark:text-emerald-100/70'
                 <WatchRecordList :items="detail.updated_records" />
               </div>
               <div class="mt-5">
-                <h3 class="font-semibold">Organization updates, RSRT and IRSF ({{ detail.org_items.length }})</h3>
+                <h3 class="font-semibold">Organization updates ({{ detail.org_items.length }})</h3>
                 <p :class="['mb-2 italic', muted]">Organization communications, not evidence.</p>
                 <p v-if="!detail.org_items.length" class="text-sm">None new or changed in the searched windows.</p>
                 <ul class="space-y-1 text-sm">

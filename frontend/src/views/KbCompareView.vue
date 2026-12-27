@@ -4,6 +4,8 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { getJson } from '../api.js'
 import AsyncState from '../components/ui/AsyncState.vue'
 import EvidenceBadges from '../components/ui/EvidenceBadges.vue'
+import DiseaseSelect from '../components/disease/DiseaseSelect.vue'
+import { diseaseQuery, queryDisease } from '../components/disease/useDiseases.js'
 import KbFilters from '../components/kb/KbFilters.vue'
 import { basisLabels, dimensionLabels, humanize, vocabularyLabel } from '../labels.js'
 
@@ -12,6 +14,7 @@ const UNCLASSIFIED = '(not classified)'
 const route = useRoute()
 const router = useRouter()
 
+const disease = ref('') // '' compares all diseases
 const rows = ref('modality')
 const cols = ref('endpoint_domain')
 const filters = ref({})
@@ -21,7 +24,7 @@ const error = ref('')
 const selected = ref(null) // {row, col}
 
 const activeFilters = computed(() => Object.fromEntries(Object.entries(filters.value).filter(([, value]) => value)))
-const params = computed(() => new URLSearchParams({ rows: rows.value, cols: cols.value, ...activeFilters.value }))
+const params = computed(() => new URLSearchParams({ rows: rows.value, cols: cols.value, ...activeFilters.value, ...diseaseQuery(disease.value) }))
 const csvHref = computed(() => '/api/kb/compare.csv?' + params.value)
 const cells = computed(() => Object.fromEntries((matrix.value?.cells ?? []).map((cell) => [`${cell.row}\u0000${cell.col}`, cell])))
 const cellAt = (row, col) => cells.value[`${row}\u0000${col}`]
@@ -36,6 +39,7 @@ const selectedStudies = computed(() => {
 })
 
 function readQuery(query) {
+  disease.value = queryDisease(query)
   rows.value = DIMENSIONS.includes(query.rows) ? query.rows : 'modality'
   cols.value = DIMENSIONS.includes(query.cols) ? query.cols : 'endpoint_domain'
   filters.value = Object.fromEntries(DIMENSIONS.filter((name) => typeof query[name] === 'string').map((name) => [name, query[name]]))
@@ -69,7 +73,7 @@ watch(() => route.query, (query) => {
 
 <template>
   <main class="mx-auto max-w-6xl px-6 py-12">
-    <p class="text-sm"><RouterLink to="/kb" class="underline underline-offset-4">Knowledge base</RouterLink></p>
+    <p class="text-sm"><RouterLink :to="{ path: '/kb', query: diseaseQuery(disease) }" class="underline underline-offset-4">Knowledge base</RouterLink></p>
     <h1 class="mt-3 font-serif text-5xl tracking-tight">Compare studies</h1>
     <p class="mt-4 max-w-3xl text-lg text-emerald-950/75 dark:text-emerald-100/80">
       Cross two labels of the current extractions. Each cell counts studies by evidence basis; select a cell to list its studies. A study can appear in several cells.
@@ -77,6 +81,7 @@ watch(() => route.query, (query) => {
 
     <form class="mt-8 rounded-2xl border border-emerald-950/15 bg-white p-5 sm:p-7 dark:border-emerald-100/20 dark:bg-[#182720]" @submit.prevent="submit">
       <div class="flex flex-wrap items-end gap-4">
+        <DiseaseSelect id="cmp-disease" v-model="disease" allow-all />
         <div>
           <label for="cmp-rows" class="block font-semibold">Rows</label>
           <select id="cmp-rows" v-model="rows" class="mt-1 rounded-lg border border-emerald-950/30 bg-white px-3 py-2 dark:border-emerald-100/35 dark:bg-[#101a16]">

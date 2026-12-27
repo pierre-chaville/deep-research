@@ -31,7 +31,7 @@ const cellClass = (status) =>
         <tr class="border-b border-emerald-950/15 text-left dark:border-emerald-100/20">
           <th scope="col" class="px-4 py-2">Source</th>
           <th v-for="week in shown" :key="week.week" scope="col" class="px-3 py-2">
-            <RouterLink :to="`/watch/${week.week}`" class="underline underline-offset-4">{{ week.week }}</RouterLink>
+            <RouterLink :to="{ path: `/watch/${week.week}`, query: { disease: week.disease } }" class="underline underline-offset-4">{{ week.week }}</RouterLink>
           </th>
           <th scope="col" class="px-4 py-2">Polled through</th>
         </tr>

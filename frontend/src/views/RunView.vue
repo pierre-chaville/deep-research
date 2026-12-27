@@ -14,6 +14,7 @@ import RunEvidence from '../components/runs/RunEvidence.vue'
 import RunChecks from '../components/runs/RunChecks.vue'
 import RunSearches from '../components/runs/RunSearches.vue'
 import RunReport from '../components/runs/RunReport.vue'
+import { useDiseases } from '../components/disease/useDiseases.js'
 import { formatDate, statusLabels } from '../labels.js'
 
 // The graph library is large: load it only when the Citations tab opens.
@@ -22,6 +23,7 @@ const RunCitations = defineAsyncComponent(() => import('../components/runs/RunCi
 const props = defineProps({ runId: { type: String, required: true } })
 const route = useRoute()
 const router = useRouter()
+const { diseaseName } = useDiseases()
 const POLL_MS = 5000
 
 const detail = ref(null)
@@ -91,6 +93,7 @@ onBeforeUnmount(() => clearTimeout(timer))
           <Badge :tone="detail.summary.status === 'finished' ? (detail.summary.report_accepted ? 'good' : 'caution') : 'neutral'">
             {{ statusLabels[detail.summary.status] ?? detail.summary.status }}
           </Badge>
+          <Badge>{{ diseaseName(detail.summary.disease) }}</Badge>
           <span class="font-mono">{{ detail.summary.run_id }}</span>
           <span v-if="detail.summary.status === 'active'" role="status">Refreshing every {{ POLL_MS / 1000 }} s · last write {{ formatDate(detail.summary.last_activity) }}</span>
         </div>

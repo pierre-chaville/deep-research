@@ -14,6 +14,7 @@ from .agents.report import cited_ids
 from .agents.saturation import coverage
 from .agents.workspace import Workspace
 from .database import ROOT
+from .diseases import DEFAULT_DISEASE
 from .verify import QuoteNotFound, verify_quote
 
 SCENARIOS = ROOT / "eval" / "scenarios"
@@ -153,7 +154,11 @@ def list_scenarios(scenarios: Path | None = None) -> list[dict]:
     for path in sorted(root.glob("*.toml")):
         with path.open("rb") as file:
             scenario = tomllib.load(file)
-        out.append(scenario | {"name": scenario.get("name", path.stem), "file": path.name})
+        out.append(
+            {"disease": DEFAULT_DISEASE}
+            | scenario
+            | {"name": scenario.get("name", path.stem), "file": path.name}
+        )
     return out
 
 

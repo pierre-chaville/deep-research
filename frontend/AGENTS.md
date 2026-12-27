@@ -33,6 +33,7 @@ Because nothing tests behavior automatically, check UI changes by hand in the de
 - Call the API through `getJson` and `postJson` from `src/api.js`. Anything that spends money or stops a job goes through `ConfirmDialog` first, stating the worst-case cost.
 - Call the API with relative `/api/...` URLs via `fetch`, never hard-coded hosts. Handle errors like `search()`: check `response.ok`, show `detail` when it is a string, and fall back to a generic message.
 - Every async action has visible loading, error and empty states, and guards against double submission (`if (loading.value) return`).
+- Name no disease in the UI text: take names and related disorders from `useDiseases()` and offer the choice with `DiseaseSelect` (both in `components/disease/`). Pages whose state is in the URL keep the disease in `?disease=`, and links between them carry it (`diseaseQuery`). Drop an answer for a disease that is no longer selected.
 - Field names follow the backend's snake_case JSON (`unavailable_sources`, `trial_id`). Do not rename them on the client.
 
 ## Styling

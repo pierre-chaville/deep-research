@@ -4,18 +4,21 @@ import { onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { getJson, postJson } from '../../api.js'
 
-const props = defineProps({ runId: { type: String, required: true } })
+const props = defineProps({ runId: { type: String, required: true }, disease: { type: String, required: true } })
 const emit = defineEmits(['scored'])
 const scenarios = ref([])
 const scenario = ref('')
+const loaded = ref(false)
 const busy = ref(false)
 const error = ref('')
 const scored = ref(null)
 
 onMounted(async () => {
   try {
-    scenarios.value = (await getJson('/api/eval', 'Could not load the scenarios.')).scenarios
+    const { scenarios: all } = await getJson('/api/eval', 'Could not load the scenarios.')
+    scenarios.value = all.filter((item) => item.disease === props.disease)
     scenario.value = scenarios.value[0]?.name ?? ''
+    loaded.value = true
   } catch (failure) {
     error.value = failure.message
   }
@@ -48,6 +51,7 @@ async function score() {
       {{ busy ? 'Scoring…' : 'Score this run' }}
     </button>
     <p class="w-full text-emerald-950/70 dark:text-emerald-100/70">Re-verifies the quotes and citations locally; no model call, no cost. Scoring again replaces the saved score for that scenario.</p>
+    <p v-if="loaded && !scenarios.length" class="w-full">No scenario for this disease in <code class="font-mono">eval/scenarios/</code>.</p>
     <p v-if="error" role="alert" class="w-full text-red-900 dark:text-red-200">{{ error }}</p>
     <p v-if="scored" role="status" class="w-full">
       Scored: {{ scored.passed ? 'passed' : 'failed' }}.
