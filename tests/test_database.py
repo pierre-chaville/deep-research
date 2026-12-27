@@ -94,11 +94,12 @@ class PersistenceTests(unittest.TestCase):
             url="https://europepmc.org/article/MED/123",
             abstract="Initial abstract",
         )
-        save_studies(url, [pubmed, europe])
-        save_studies(url, [pubmed, europe])
+        save_studies(url, [pubmed, europe], "rett")
+        save_studies(url, [pubmed, europe], "rett")
         save_studies(
             url,
             [pubmed.model_copy(update={"doi": "10.1234/example", "abstract": "Revised abstract"})],
+            "rett",
         )
 
         with psycopg.connect(url) as conn:
@@ -255,7 +256,7 @@ class PersistenceTests(unittest.TestCase):
                 (study_id, str(TRIAL.url), str(TRIAL.url), Jsonb(TRIAL.model_dump(mode="json"))),
             )
         migrate(url)
-        save_studies(url, [TRIAL])
+        save_studies(url, [TRIAL], "rett")
         with psycopg.connect(url) as conn:
             self.assertEqual(
                 conn.execute("SELECT scheme, study_id FROM study_identifier").fetchall(),

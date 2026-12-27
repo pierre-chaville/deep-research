@@ -77,7 +77,7 @@ def cmd_ingest(args, parser) -> None:
     if len(unavailable) == len(names):
         raise SystemExit(f"Could not search {', '.join(unavailable)}. Nothing was saved.")
     try:
-        save_studies(url, records)
+        save_studies(url, records, args.disease)
         save_raw_responses(url, sources.gateway.archived)
     except psycopg.Error:
         raise SystemExit(
@@ -86,7 +86,11 @@ def cmd_ingest(args, parser) -> None:
     by_source = {}
     for record in records:
         by_source[record.source] = by_source.get(record.source, 0) + 1
-    print(json.dumps({"saved": by_source, "unavailable_sources": unavailable}))
+    print(
+        json.dumps(
+            {"disease": args.disease, "saved": by_source, "unavailable_sources": unavailable}
+        )
+    )
 
 
 def cmd_embed(args, parser) -> None:
@@ -144,7 +148,9 @@ def cmd_kb_query(args, parser) -> None:
                     "Could not embed the query. Retry, or use --no-semantic for text search only."
                 ) from None
     try:
-        hits = kb.query(url, args.text, vector, embedding_model(), filters, args.limit)
+        hits = kb.query(
+            url, args.text, vector, embedding_model(), filters, args.limit, args.disease
+        )
     except psycopg.Error:
         raise SystemExit(
             "Could not query the knowledge base. Run `python -m gene_research migrate`."
@@ -158,6 +164,7 @@ def cmd_kb_query(args, parser) -> None:
             [
                 args.text and f"text {args.text!r}",
                 *(f"{name}={value}" for name, value in filters.items()),
+                args.disease and f"disease={args.disease}",
             ],
         )
     )
@@ -181,7 +188,7 @@ def cmd_kb_query(args, parser) -> None:
 def cmd_kb_compare(args, parser) -> None:
     url = require_database(parser)
     try:
-        matrix = kb.compare(url, args.rows, args.cols, filters_from(args))
+        matrix = kb.compare(url, args.rows, args.cols, filters_from(args), args.disease)
     except ValueError as error:
         parser.error(str(error))
     except psycopg.Error:
@@ -202,6 +209,11 @@ def add_filters(parser: argparse.ArgumentParser) -> None:
         "publication_status": models.PublicationStatus,
         "age_group": models.AgeGroup,
     }
+    parser.add_argument(
+        "--disease",
+        choices=list_diseases(),
+        help="Only studies collected for this disease (default: all)",
+    )
     group = parser.add_argument_group("filters (current extraction)")
     for name, vocabulary in vocabularies.items():
         group.add_argument(f"--{name.replace('_', '-')}", dest=name, choices=get_args(vocabulary))
@@ -547,6 +559,12 @@ def build_parser() -> argparse.ArgumentParser:
     migrate_parser.set_defaults(handler=cmd_migrate, parser=migrate_parser)
 
     ingest_parser = commands.add_parser("ingest", help="Search sources and save the records")
+    ingest_parser.add_argument(
+        "--disease",
+        choices=list_diseases(),
+        default=DEFAULT_DISEASE,
+        help=f"Disease the records are collected for (default: {DEFAULT_DISEASE})",
+    )
     ingest_parser.add_argument("--query", required=True, help="Search terms (CTIS: condition)")
     ingest_parser.add_argument(
         "--source",

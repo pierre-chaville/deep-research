@@ -2,7 +2,8 @@
 
 Everything here reads the current accepted extraction of each study (`current_extraction`).
 Counts and results cover what has been ingested and extracted, nothing more: an empty cell
-or an empty result is not evidence that no study exists.
+or an empty result is not evidence that no study exists. `disease` limits a read to the
+studies collected for that disease (`study_disease`); None covers every disease.
 """
 
 import csv
@@ -54,17 +55,29 @@ class Matrix:
     studies: int = 0
 
 
-def filtered_studies(conn: psycopg.Connection, filters: dict[str, str]) -> list[int] | None:
-    """Study IDs whose current extraction matches every filter; None when no filter is set."""
+def filtered_studies(
+    conn: psycopg.Connection, filters: dict[str, str], disease: str | None = None
+) -> list[int] | None:
+    """Study IDs collected for the disease whose current extraction matches every filter;
+    None when neither is set."""
     active = {name: value for name, value in filters.items() if value}
     if not active:
-        return None
+        if disease is None:
+            return None
+        rows = conn.execute("SELECT study_id FROM study_disease WHERE disease = %s", (disease,))
+        return [row[0] for row in rows]
     conditions = [
         sql.SQL("EXISTS (SELECT 1 FROM ({}) AS d WHERE d.run_id = run.id AND d.value = {})").format(
             sql.SQL(DIMENSIONS[name]), sql.Literal(value)
         )
         for name, value in active.items()
     ]
+    if disease is not None:
+        conditions.append(
+            sql.SQL(
+                "run.study_id IN (SELECT study_id FROM study_disease WHERE disease = {})"
+            ).format(sql.Literal(disease))
+        )
     query = sql.SQL("SELECT run.study_id FROM current_extraction AS run WHERE {}").format(
         sql.SQL(" AND ").join(conditions)
     )
@@ -94,9 +107,10 @@ def query(
     embedding_model: str | None = None,
     filters: dict[str, str] | None = None,
     limit: int = 20,
+    disease: str | None = None,
 ) -> list[Hit]:
     with psycopg.connect(url, connect_timeout=5) as conn:
-        allowed = filtered_studies(conn, filters or {})
+        allowed = filtered_studies(conn, filters or {}, disease)
         if allowed == []:
             return []
         rankings, best = {}, {}
@@ -206,11 +220,17 @@ def snippet(text: str, length: int = 240) -> str:
     return text if len(text) <= length else text[: length - 3] + "..."
 
 
-def compare(url: str, rows: str, cols: str, filters: dict[str, str] | None = None) -> Matrix:
+def compare(
+    url: str,
+    rows: str,
+    cols: str,
+    filters: dict[str, str] | None = None,
+    disease: str | None = None,
+) -> Matrix:
     if rows == cols or rows not in DIMENSIONS or cols not in DIMENSIONS:
         raise ValueError(f"Choose two different dimensions from: {', '.join(DIMENSIONS)}")
     with psycopg.connect(url, connect_timeout=5) as conn:
-        allowed = filtered_studies(conn, filters or {})
+        allowed = filtered_studies(conn, filters or {}, disease)
         result = conn.execute(
             sql.SQL(
                 """
@@ -292,46 +312,78 @@ def _order_item(item):
 PASSAGE_LIMIT = 100  # passages returned on a study page; the total is reported
 
 
-def stats(url: str, embedding_model: str) -> dict:
+# Every count on the stats page joins or tests this set of study IDs.
+SCOPE = """
+WITH scope AS (
+    SELECT id FROM study
+    WHERE %(disease)s::text IS NULL
+       OR id IN (SELECT study_id FROM study_disease WHERE disease = %(disease)s)
+), extraction AS (
+    SELECT * FROM current_extraction WHERE study_id IN (SELECT id FROM scope)
+), snapshot AS (
+    SELECT * FROM source_snapshot WHERE study_id IN (SELECT id FROM scope)
+), passage AS (
+    SELECT id FROM evidence_passage WHERE snapshot_id IN (SELECT id FROM snapshot)
+)
+"""
+
+
+def stats(url: str, embedding_model: str, disease: str | None = None) -> dict:
     """What the knowledge base holds. Every count covers stored records only."""
+    params = {"disease": disease, "model": embedding_model}
     with psycopg.connect(url, connect_timeout=5, row_factory=dict_row) as conn:
         totals = conn.execute(
-            """
-            SELECT (SELECT count(*) FROM study) AS studies,
-                   (SELECT count(*) FROM source_snapshot) AS snapshots,
-                   (SELECT count(*) FROM current_extraction) AS extracted,
+            SCOPE
+            + """
+            SELECT (SELECT count(*) FROM scope) AS studies,
+                   (SELECT count(*) FROM snapshot) AS snapshots,
+                   (SELECT count(*) FROM extraction) AS extracted,
                    (SELECT count(DISTINCT snapshot.study_id) FROM extraction_run AS run
-                    JOIN source_snapshot AS snapshot ON snapshot.id = run.snapshot_id
+                    JOIN snapshot ON snapshot.id = run.snapshot_id
                     WHERE run.status = 'quarantined'
-                      AND snapshot.study_id NOT IN (SELECT study_id FROM current_extraction))
+                      AND snapshot.study_id NOT IN (SELECT study_id FROM extraction))
                        AS quarantined_only,
-                   (SELECT count(*) FROM evidence_passage) AS passages,
-                   (SELECT count(*) FROM passage_embedding WHERE model = %s) AS embedded,
-                   (SELECT max(observed_at) FROM source_snapshot) AS last_stored
+                   (SELECT count(*) FROM passage) AS passages,
+                   (SELECT count(*) FROM passage_embedding
+                    WHERE model = %(model)s AND passage_id IN (SELECT id FROM passage))
+                       AS embedded,
+                   (SELECT max(observed_at) FROM snapshot) AS last_stored
             """,
-            (embedding_model,),
+            params,
         ).fetchone()
+        by_disease = conn.execute(
+            """
+            SELECT disease, count(*) AS studies FROM study_disease
+            GROUP BY disease ORDER BY disease
+            """
+        ).fetchall()
         by_source = conn.execute(
-            """
-            SELECT source, count(DISTINCT study_id) AS studies FROM source_snapshot
+            SCOPE
+            + """
+            SELECT source, count(DISTINCT study_id) AS studies FROM snapshot
             GROUP BY source ORDER BY studies DESC, source
-            """
+            """,
+            params,
         ).fetchall()
         by_label = {}
         for name in ("publication_status", "evidence_basis", "study_design", "age_group"):
             rows = conn.execute(
                 sql.SQL(
-                    """
+                    SCOPE
+                    + """
                     SELECT extracted.{column} AS value, count(*) AS studies
-                    FROM current_extraction AS run
+                    FROM extraction AS run
                     JOIN extracted_study AS extracted ON extracted.run_id = run.id
                     GROUP BY 1 ORDER BY studies DESC
                     """
-                ).format(column=sql.Identifier(name))
+                ).format(column=sql.Identifier(name)),
+                params,
             ).fetchall()
             by_label[name] = {row["value"] or UNCLASSIFIED: row["studies"] for row in rows}
     return totals | {
         "not_extracted": totals["studies"] - totals["extracted"] - totals["quarantined_only"],
+        "disease": disease,
+        "by_disease": by_disease,  # every disease; a study can count under several
         "by_source": by_source,
         "by_label": by_label,
         "embedding_model": embedding_model,
@@ -350,6 +402,9 @@ def study_page(url: str, study_id: int, embedding_model: str) -> dict | None:
             ORDER BY scheme, identifier
             """,
             (study_id,),
+        ).fetchall()
+        collected = conn.execute(
+            "SELECT disease FROM study_disease WHERE study_id = %s ORDER BY disease", (study_id,)
         ).fetchall()
         snapshots = conn.execute(
             """
@@ -402,6 +457,7 @@ def study_page(url: str, study_id: int, embedding_model: str) -> dict | None:
         "title": metadata.get("title"),
         "url": metadata.get("url"),
         "record": metadata,
+        "diseases": [row["disease"] for row in collected],
         "identifiers": identifiers,
         "snapshots": snapshots,
         "extraction_runs": runs,

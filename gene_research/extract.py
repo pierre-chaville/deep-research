@@ -17,6 +17,7 @@ from .database import (
     setting,
     snapshots_to_extract,
 )
+from .diseases import list_diseases
 from .extraction import SCHEMA_VERSION, ExtractionError
 from .http import HttpGateway
 from .llm import DEFAULT_EXTRACTION_MODEL, LLMError, OpenRouter
@@ -53,6 +54,11 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--force", action="store_true", help="Re-extract even if unchanged")
     parser.add_argument("--limit", type=int, default=10, help="With --pending (default 10)")
     parser.add_argument(
+        "--disease",
+        choices=list_diseases(),
+        help="With --pending: only studies collected for this disease (default: all)",
+    )
+    parser.add_argument(
         "--max-cost",
         type=float,
         default=1.0,
@@ -63,6 +69,8 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
 def run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     if args.pmcid and args.snapshot is None:
         parser.error("--pmcid requires --snapshot")
+    if args.disease and not args.pending:
+        parser.error("--disease requires --pending")
     url = database_url()
     if not url:
         parser.error("Set DATABASE_URL in the environment or repository .env.")
@@ -78,7 +86,7 @@ def run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
                 )
             return
         targets = (
-            snapshots_to_extract(url, SCHEMA_VERSION, args.limit)
+            snapshots_to_extract(url, SCHEMA_VERSION, args.limit, args.disease)
             if args.pending
             else [args.snapshot]
         )

@@ -569,7 +569,7 @@ class TwoWeekReplayTests(unittest.TestCase):
 
     def test_only_trials_new_to_the_knowledge_base_count_as_new_registrations(self):
         # NCT00000002 was stored before the watch began; its week-1 refresh fails.
-        save_studies(self.url, [parse_study(phase1_row("NCT00000002", "Drug Y"))])
+        save_studies(self.url, [parse_study(phase1_row("NCT00000002", "Drug Y"))], "rett")
         week1 = run_week(self.watch("2026-W50", datetime(2026, 12, 9, 12, tzinfo=UTC)))
         self.assertEqual([f["trial_id"] for f in week1["trials"]["failed"]], ["NCT00000002"])
         self.assertIn("HTTPStatusError 404", week1["trials"]["failed"][0]["error"])

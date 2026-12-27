@@ -81,6 +81,7 @@ class KbApiDatabaseTests(unittest.TestCase):
                     abstract="Communication outcomes in girls with Rett syndrome.",
                 )
             ],
+            "rett",
         )
 
     def test_search_modes_and_filters(self):
@@ -115,8 +116,22 @@ class KbApiDatabaseTests(unittest.TestCase):
         self.assertEqual((stats["studies"], stats["extracted"], stats["not_extracted"]), (3, 2, 1))
         self.assertEqual(stats["by_label"]["evidence_basis"], {"human": 1, "animal": 1})
 
+    def test_disease_scope(self):
+        body = self.client.get(
+            "/api/kb/search", params={"evidence_basis": "animal", "disease": "rett"}
+        ).json()
+        self.assertEqual([hit["study_id"] for hit in body["hits"]], [self.mouse])
+        self.assertEqual(body["searched"], {"evidence_basis": "animal", "disease": "rett"})
+        stats = self.client.get("/api/kb/stats", params={"disease": "rett"}).json()
+        self.assertEqual((stats["disease"], stats["studies"]), ("rett", 3))
+        for path in ("search?q=communication", "stats?", "compare?rows=modality&cols=age_group"):
+            response = self.client.get(f"/api/kb/{path}&disease=missing")
+            self.assertEqual(response.status_code, 422)
+            self.assertIn("No disease profile", response.json()["detail"])
+
     def test_study_page_links_runs_weeks_and_trial_history(self):
         page = self.client.get(f"/api/kb/studies/{self.adult}").json()
+        self.assertEqual(page["diseases"], ["rett"])
         self.assertEqual(page["identifiers"], [{"scheme": "pmid", "identifier": "1"}])
         [run] = page["extraction_runs"]
         self.assertEqual((run["status"], run["current"]), ("accepted", True))
@@ -142,7 +157,7 @@ class KbApiDatabaseTests(unittest.TestCase):
 
         # A trial with two stored versions and one typed change.
         row = trial_row()
-        save_studies(self.url, [parse_study(row)])
+        save_studies(self.url, [parse_study(row)], "rett")
         store.save_trial_version(self.url, "2026-W50", tracked_fields(row))
         changed = trial_row(overallStatus="COMPLETED")
         version, previous = store.save_trial_version(self.url, "2026-W51", tracked_fields(changed))

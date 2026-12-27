@@ -12,7 +12,14 @@ from psycopg.conninfo import make_conninfo
 
 from gene_research import kb
 from gene_research.cli import build_parser
-from gene_research.database import migrate, recent_snapshots, save_extraction_run, save_studies
+from gene_research.database import (
+    load_snapshot,
+    migrate,
+    recent_snapshots,
+    save_extraction_run,
+    save_studies,
+    snapshots_to_extract,
+)
 from gene_research.embeddings import MAX_EMBED_CHARACTERS, embed_pending, embedding_input
 from gene_research.http import HttpGateway
 from gene_research.llm import OpenRouter
@@ -101,7 +108,7 @@ class KnowledgeBaseDatabaseTests(unittest.TestCase):
             url=f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/",
             abstract=abstract,
         )
-        save_studies(self.url, [record])
+        save_studies(self.url, [record], "rett")
         snapshot_id = next(row[0] for row in recent_snapshots(self.url) if row[2] == record.title)
         save_extraction_run(
             self.url,
@@ -168,6 +175,7 @@ class KnowledgeBaseDatabaseTests(unittest.TestCase):
                     abstract="Communication outcomes in girls with Rett syndrome.",
                 )
             ],
+            "rett",
         )
 
         hits = kb.query(self.url, text="communication")
@@ -217,6 +225,36 @@ class KnowledgeBaseDatabaseTests(unittest.TestCase):
                 ("small_molecule", "animal"): {"animal": [mouse]},
             },
         )
+        # Mouse study also collected for a second disease (a synthetic ID): stored once, and
+        # each disease sees only its own studies.
+        record = load_snapshot(
+            self.url, next(r[0] for r in recent_snapshots(self.url) if "2" in r[2])
+        )
+        [saved] = save_studies(self.url, [record], "synthetic")
+        self.assertEqual((saved.study_id, saved.new_study), (mouse, False))
+        model = "google/gemini-embedding-001"
+        for disease, studies, extracted in ((None, 3, 2), ("rett", 3, 2), ("synthetic", 1, 1)):
+            with self.subTest(disease=disease):
+                stats = kb.stats(self.url, model, disease)
+                self.assertEqual((stats["studies"], stats["extracted"]), (studies, extracted))
+                self.assertEqual(stats["embedded"], studies)
+                self.assertEqual(stats["not_extracted"], studies - extracted)
+        self.assertEqual(
+            stats["by_disease"],
+            [{"disease": "rett", "studies": 3}, {"disease": "synthetic", "studies": 1}],
+        )
+        self.assertEqual(kb.query(self.url, text="communication", disease="synthetic"), [])
+        self.assertEqual(kb.query(self.url, text="communication", disease="unused"), [])
+        near = kb.query(self.url, query_vector=vector, embedding_model=model, disease="synthetic")
+        self.assertEqual([hit.study_id for hit in near], [mouse])
+        humans = {"evidence_basis": "human"}
+        self.assertEqual(kb.query(self.url, filters=humans, disease="synthetic"), [])
+        other = kb.compare(self.url, "modality", "evidence_basis", disease="synthetic")
+        self.assertEqual(other.cells, {("small_molecule", "animal"): {"animal": [mouse]}})
+        self.assertEqual(kb.study_page(self.url, mouse, model)["diseases"], ["rett", "synthetic"])
+        self.assertEqual(len(snapshots_to_extract(self.url, 99, 10)), 3)
+        self.assertEqual(len(snapshots_to_extract(self.url, 99, 10, "synthetic")), 1)
+
         adults = kb.compare(self.url, "modality", "endpoint_domain", {"age_group": "adult"})
         self.assertEqual(adults.cells, {("assistive_device", "communication"): {"human": [adult]}})
 

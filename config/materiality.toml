@@ -50,9 +50,9 @@ sub_questions = [
 
 [[rule]]
 id = "gene_targeted_outcome"
-description = "A new extraction reports an outcome for a gene therapy, gene reactivation, RNA editing or ASO approach."
+description = "A new extraction reports an outcome for a gene therapy, gene editing, gene reactivation, RNA editing or ASO approach."
 kind = "extraction"
-modalities = ["gene_therapy", "mecp2_reactivation", "rna_editing", "aso"]
+modalities = ["gene_therapy", "gene_editing", "gene_reactivation", "rna_editing", "aso"]
 require_result = true
 question = "{identifier} ({title}) reports an outcome for a {modalities} approach. What does it show, in which models or patients, and how does it fit earlier evidence for {genes}-targeted therapies?"
 sub_questions = [

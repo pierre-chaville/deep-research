@@ -141,11 +141,14 @@ def run_result(url: str, run_id: int) -> dict | None:
     return row[0] if row else None
 
 
-def snapshots_to_extract(url: str, schema_version: int, limit: int) -> list[int]:
+def snapshots_to_extract(
+    url: str, schema_version: int, limit: int, disease: str | None = None
+) -> list[int]:
     """One snapshot per study (the newest with text) that has no run at this schema version.
 
     Covers never-extracted studies, stale extractions from older schema versions and new
-    snapshot versions. Quarantined runs count as runs: retry them explicitly.
+    snapshot versions. Quarantined runs count as runs: retry them explicitly. `disease` limits
+    the batch to studies collected for it.
     """
     with psycopg.connect(url, connect_timeout=5) as conn:
         rows = conn.execute(
@@ -157,12 +160,16 @@ def snapshots_to_extract(url: str, schema_version: int, limit: int) -> list[int]
             ) AS chosen
             WHERE NOT EXISTS (
                 SELECT 1 FROM extraction_run AS run
-                WHERE run.snapshot_id = chosen.id AND run.schema_version = %s
+                WHERE run.snapshot_id = chosen.id AND run.schema_version = %(version)s
             )
+            AND (%(disease)s::text IS NULL OR EXISTS (
+                SELECT 1 FROM study_disease AS collected
+                WHERE collected.study_id = chosen.study_id AND collected.disease = %(disease)s
+            ))
             ORDER BY chosen.id
-            LIMIT %s
+            LIMIT %(limit)s
             """,
-            (schema_version, limit),
+            {"version": schema_version, "disease": disease, "limit": limit},
         )
         return [row[0] for row in rows]
 
@@ -419,13 +426,15 @@ class SavedRecord:
     new_snapshot: bool  # this content was not stored before for this source record
 
 
-def save_studies(url: str, studies: list[SourceRecord]) -> list[SavedRecord]:
+def save_studies(url: str, studies: list[SourceRecord], disease: str) -> list[SavedRecord]:
+    """Store records collected for a disease (a profile ID). A study already stored for
+    another disease is kept once and linked to both."""
     with psycopg.connect(url, connect_timeout=5) as conn:
         conn.execute("SELECT pg_advisory_xact_lock(%s)", (WRITE_LOCK,))
-        return [_save_study(conn, study) for study in studies]
+        return [_save_study(conn, study, disease) for study in studies]
 
 
-def _save_study(conn: psycopg.Connection, study: SourceRecord) -> SavedRecord:
+def _save_study(conn: psycopg.Connection, study: SourceRecord, disease: str) -> SavedRecord:
     identifiers = sorted(study_identifiers(study))
     schemes, values = zip(*identifiers)
     matching_ids = [
@@ -453,6 +462,10 @@ def _save_study(conn: psycopg.Connection, study: SourceRecord) -> SavedRecord:
             "INSERT INTO study (metadata) VALUES (%s) RETURNING id", (Jsonb(metadata),)
         ).fetchone()[0]
 
+    conn.execute(
+        "INSERT INTO study_disease (study_id, disease) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+        (study_id, disease),
+    )
     for scheme, value in identifiers:
         conn.execute(
             """
@@ -657,4 +670,14 @@ def _merge_studies(conn: psycopg.Connection, target: int, duplicate: int) -> Non
         "DELETE FROM citation WHERE citing_study_id = %s OR cited_study_id = %s",
         (duplicate, duplicate),
     )
+    conn.execute(
+        """
+        INSERT INTO study_disease (study_id, disease, added_at)
+        SELECT %s, disease, added_at FROM study_disease WHERE study_id = %s
+        ON CONFLICT (study_id, disease)
+        DO UPDATE SET added_at = least(study_disease.added_at, excluded.added_at)
+        """,
+        (target, duplicate),
+    )
+    conn.execute("DELETE FROM study_disease WHERE study_id = %s", (duplicate,))
     conn.execute("DELETE FROM study WHERE id = %s", (duplicate,))

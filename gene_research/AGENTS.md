@@ -88,7 +88,9 @@ Keep this split when adding features. A new external source is a new module in `
 - Anything specific to one disease belongs in its profile, not in code, prompts or rules. Take a `DiseaseProfile` as an argument; use `DEFAULT_DISEASE` only at entry points (CLI, API).
 - `config/materiality.toml` may use `{disease}` and `{genes}`, which `load_rules(disease)` fills in. `config/watch.toml` holds only what every disease shares.
 - Never default an evidence `condition` to the run's disease: it names what the source studied.
-- The weekly watch and the web app use `DEFAULT_DISEASE` only, because the watch and knowledge-base tables have no disease column yet. Do not run the watch for another disease before they do.
+- `save_studies(url, records, disease)` links every stored study to the disease it was collected for (`study_disease`, migration 009). It records why the study is here, not what it is about, and a study can have several. `kb.query`, `kb.compare`, `kb.stats` and `snapshots_to_extract` take `disease=None` for all diseases.
+- The weekly watch and the web app use `DEFAULT_DISEASE` only, because the watch tables have no disease column yet. Do not run the watch for another disease before they do.
+- Migrations rerun in full: a backfill must only touch rows that no later write could have produced.
 - Do not add a profile from memory: check its gene symbols, synonyms and queries against a source, and have a person review it.
 
 ## Weekly watch (Module C)

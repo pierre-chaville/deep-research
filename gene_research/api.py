@@ -26,7 +26,7 @@ from .database import (
     study_identifiers,
     urls_with_extractions,
 )
-from .diseases import DEFAULT_DISEASE, load_disease
+from .diseases import DEFAULT_DISEASE, list_diseases, load_disease
 from .http import HttpGateway
 from .llm import DEFAULT_EMBEDDING_MODEL, LLMError, OpenRouter, research_models
 from .models import (
@@ -58,6 +58,18 @@ Week = Annotated[str, Path(pattern=r"^\d{4}-W\d{2}$")]
 EventStatus = Literal[
     "pending", "escalated", "escalation_failed", "skipped_budget", "skipped_disabled"
 ]
+
+
+def known_disease(
+    disease: Annotated[str | None, Query(description="Disease profile ID.")] = None,
+) -> str | None:
+    if disease is not None and disease not in list_diseases():
+        available = ", ".join(list_diseases())
+        raise HTTPException(422, f"No disease profile {disease!r}. Available: {available}.")
+    return disease
+
+
+Disease = Annotated[str | None, Depends(known_disease)]
 
 
 class SearchResponse(Record):
@@ -97,6 +109,7 @@ def get_extraction(study_url: Annotated[HttpUrl, Query()]) -> ExtractionResponse
 
 @app.get("/api/literature", response_model=SearchResponse)
 def search(
+    disease: Disease,  # what the saved records are collected for; the search text is as given
     q: str = Query(min_length=2, max_length=400),
     source: str = Query(pattern=r"^(all|pubmed|europe-pmc|trials)$", default="all"),
 ):
@@ -134,7 +147,7 @@ def search(
     result = SearchResponse(studies=studies, unavailable_sources=unavailable)
     if discovered and (url := database_url()):
         try:
-            save_studies(url, discovered)
+            save_studies(url, discovered, disease or DEFAULT_DISEASE)
             save_raw_responses(url, sources.gateway.archived)
         except psycopg.Error:
             raise HTTPException(
@@ -257,6 +270,7 @@ class KbStudyResponse(Record):
     title: str | None
     url: str | None
     record: dict[str, Any] = Field(description="Merged metadata from every source snapshot.")
+    diseases: list[str] = Field(description="Diseases the study was collected for.")
     identifiers: list[dict[str, Any]]
     snapshots: list[dict[str, Any]]
     extraction_runs: list[dict[str, Any]]
@@ -332,6 +346,7 @@ def kb_vocabularies() -> dict[str, list[str]]:
 @app.get("/api/kb/search", response_model=KbSearchResponse)
 def kb_search(
     filters: KbFilters,
+    disease: Disease,
     q: str | None = Query(default=None, min_length=2, max_length=400),
     semantic: bool = True,
     limit: int = Query(default=20, ge=1, le=100),
@@ -344,22 +359,22 @@ def kb_search(
         vector, note = _embed_query(q)
         mode = "used" if vector is not None else "unavailable"
     try:
-        hits = kb.query(url, q, vector, _embedding_model(), filters, limit)
+        hits = kb.query(url, q, vector, _embedding_model(), filters, limit, disease)
     except psycopg.Error as error:
         raise _kb_error(error) from None
     return KbSearchResponse(
         hits=[
             KbHit.model_validate(asdict(hit) | {"matched_by": list(hit.matched_by)}) for hit in hits
         ],
-        searched=({"text": q} if q else {}) | filters,
+        searched=({"text": q} if q else {}) | filters | ({"disease": disease} if disease else {}),
         semantic=mode,
         semantic_note=note,
     )
 
 
-def _matrix(rows: str, cols: str, filters: dict[str, str]) -> kb.Matrix:
+def _matrix(rows: str, cols: str, filters: dict[str, str], disease: str | None) -> kb.Matrix:
     try:
-        return kb.compare(_kb_url(), rows, cols, filters)
+        return kb.compare(_kb_url(), rows, cols, filters, disease)
     except ValueError as error:
         raise HTTPException(422, str(error)) from None
     except psycopg.Error as error:
@@ -367,8 +382,10 @@ def _matrix(rows: str, cols: str, filters: dict[str, str]) -> kb.Matrix:
 
 
 @app.get("/api/kb/compare", response_model=KbMatrixResponse)
-def kb_compare(rows: Dimension, cols: Dimension, filters: KbFilters) -> KbMatrixResponse:
-    matrix = _matrix(rows, cols, filters)
+def kb_compare(
+    rows: Dimension, cols: Dimension, filters: KbFilters, disease: Disease
+) -> KbMatrixResponse:
+    matrix = _matrix(rows, cols, filters, disease)
     ids = sorted(
         {i for by_basis in matrix.cells.values() for ids in by_basis.values() for i in ids}
     )
@@ -392,8 +409,10 @@ def kb_compare(rows: Dimension, cols: Dimension, filters: KbFilters) -> KbMatrix
 
 
 @app.get("/api/kb/compare.csv", response_class=PlainTextResponse)
-def kb_compare_csv(rows: Dimension, cols: Dimension, filters: KbFilters) -> PlainTextResponse:
-    matrix = _matrix(rows, cols, filters)
+def kb_compare_csv(
+    rows: Dimension, cols: Dimension, filters: KbFilters, disease: Disease
+) -> PlainTextResponse:
+    matrix = _matrix(rows, cols, filters, disease)
     return PlainTextResponse(
         kb.render_csv(matrix),
         media_type="text/csv",
@@ -402,9 +421,9 @@ def kb_compare_csv(rows: Dimension, cols: Dimension, filters: KbFilters) -> Plai
 
 
 @app.get("/api/kb/stats", response_model=dict[str, Any])
-def kb_stats() -> dict[str, Any]:
+def kb_stats(disease: Disease) -> dict[str, Any]:
     try:
-        return kb.stats(_kb_url(), _embedding_model())
+        return kb.stats(_kb_url(), _embedding_model(), disease)
     except psycopg.Error as error:
         raise _kb_error(error) from None
 

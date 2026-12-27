@@ -203,7 +203,8 @@ class LiteratureTests(unittest.TestCase):
         ):
             response = browser.get("/api/literature", params={"q": QUERY})
         self.assertEqual(response.status_code, 200)
-        url, records = save.call_args.args
+        url, records, disease = save.call_args.args
+        self.assertEqual(disease, "rett")  # the default when the search names none
         self.assertEqual(url, "test-connection")
         self.assertEqual([record.source for record in records], ["PubMed", "Europe PMC"])
         raw_url, entries = save_raw.call_args.args

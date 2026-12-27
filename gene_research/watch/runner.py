@@ -247,12 +247,16 @@ def step_poll(watch: Watch, results: dict) -> dict:
     return {"polls": polls}
 
 
+def _save(watch: Watch, records: list[SourceRecord]) -> list[SavedRecord]:
+    return save_studies(watch.url, records, watch.config.disease.id)
+
+
 def _save_records(
     watch: Watch, results: dict, records: list[SourceRecord], claimed: set[int]
 ) -> dict:
     """A study found by several sources (PubMed and Europe PMC) is listed, and extracted,
     once: under the first source that reports it."""
-    new, updated = _classify(watch, results, records, save_studies(watch.url, records))
+    new, updated = _classify(watch, results, records, _save(watch, records))
     new = [item for item in new if item["study_id"] not in claimed]
     updated = [item for item in updated if item["study_id"] not in claimed]
     claimed.update(item["study_id"] for item in new + updated)
@@ -308,7 +312,7 @@ def step_trials(watch: Watch, results: dict) -> dict:
         except SOURCE_ERRORS as error:
             failed.append({"trial_id": trial, "error": describe_error(error)})
     records = [parse_study(row) for row in rows]
-    new, _ = _classify(watch, results, records, save_studies(watch.url, records))
+    new, _ = _classify(watch, results, records, _save(watch, records))
     changed = 0
     for row in rows:
         fields = tracked_fields(row)

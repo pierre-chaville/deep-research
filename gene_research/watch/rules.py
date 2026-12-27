@@ -14,7 +14,7 @@ from pydantic import Field
 
 from ..database import ROOT
 from ..diseases import DiseaseProfile
-from ..models import Record
+from ..models import Modality, Record
 
 RULES_FILE = ROOT / "config" / "materiality.toml"
 
@@ -37,7 +37,7 @@ class Rule(Record):
     change_types: list[str] = Field(default_factory=list)
     phases: list[str] = Field(default_factory=list)
     require_new_intervention: bool = False
-    modalities: list[str] = Field(default_factory=list)
+    modalities: list[Modality] = Field(default_factory=list)
     require_result: bool = False
     question: str
     sub_questions: list[str] = Field(default_factory=list)

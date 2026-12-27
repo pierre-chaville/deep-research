@@ -37,8 +37,9 @@ from .passages import Passage
 from .verify import QuoteNotFound, verify_quote
 
 # Bump SCHEMA_VERSION when StudyExtraction or the draft schema changes, PROMPT_VERSION when
-# the prompt changes. Version 1 was the single-table study_extraction format.
-SCHEMA_VERSION = 2
+# the prompt changes. Version 1 was the single-table study_extraction format; version 3 added
+# modality and endpoint-domain labels.
+SCHEMA_VERSION = 3
 PROMPT_VERSION = "2"
 MAX_INPUT_CHARACTERS = 100_000
 MAX_REPAIRS = 2
