@@ -16,6 +16,9 @@ sources = [
 ]
 # Tracked trials outside the condition search are refreshed one by one, up to this cap.
 max_tracked_details = 200
+# The budgets below apply to each disease. This caps what all diseases together may spend on
+# one week (extraction and escalations); a later run gets what earlier ones left.
+max_cost_all_diseases_usd = 3.50
 
 [extraction]
 # Module B extraction of new publications and preprints. Overflow is listed in the digest.

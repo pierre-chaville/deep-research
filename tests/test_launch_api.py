@@ -187,10 +187,14 @@ class LaunchApiTests(unittest.TestCase):
             future = self.client.post(
                 "/api/launch/watch", json={"week": "2099-W01"}, headers=HEADERS
             )
+            unknown = self.client.post(
+                "/api/launch/watch", json={"disease": "missing"}, headers=HEADERS
+            )
             response = self.client.post("/api/launch/watch", json={}, headers=HEADERS)
+        self.assertEqual(unknown.status_code, 422)
         self.assertEqual(future.status_code, 422)
         self.assertEqual(response.status_code, 200, response.json())
-        self.assertEqual(self.spawned, [["watch", "run", "--week", week]])
+        self.assertEqual(self.spawned, [["watch", "run", "--disease", "rett", "--week", week]])
 
 
 if __name__ == "__main__":

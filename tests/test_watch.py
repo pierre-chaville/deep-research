@@ -314,6 +314,14 @@ CONFIG = WatchConfig(
     escalation_max_runs=2,
     escalation_max_cost_usd=1.2,
     escalation_preset=EscalationLimits(),
+    max_cost_all_diseases_usd=5.0,
+)
+
+
+# A synthetic second disease; the replayed sources return the same records for it.
+OTHER = copy.replace(
+    CONFIG,
+    disease=RETT.model_copy(update={"id": "synthetic", "name": "Synthetic disorder"}),
 )
 
 
@@ -427,6 +435,7 @@ class TwoWeekReplayTests(unittest.TestCase):
         client = httpx.Client(transport=httpx.MockTransport(self.registry))
         self.addCleanup(client.close)
         self.sources = Sources(client)
+        self.sources.gateway.sleep = lambda _: None  # no politeness delay for synthetic replies
         self.escalations = []
 
     @staticmethod
@@ -444,14 +453,14 @@ class TwoWeekReplayTests(unittest.TestCase):
         )
         return EscalationResult(run_id, "converged", 0.01, path, True)
 
-    def watch(self, week, now, escalator=None):
+    def watch(self, week, now, escalator=None, config=CONFIG):
         return Watch(
             url=self.url,
             sources=self.sources,
             week=week,
             now=now,
-            config=CONFIG,
-            rules=load_rules(RETT),
+            config=config,
+            rules=load_rules(config.disease),
             escalator=escalator or self.escalate,
             reports=self.tmp / "weekly_reports",
             disabled={"extract": "extraction disabled in this test"},
@@ -487,7 +496,7 @@ class TwoWeekReplayTests(unittest.TestCase):
         self.assertEqual(
             [i["identifier"] for i in week2["poll"]["polls"]["pubmed"]["new"]], ["PMID:2"]
         )
-        changes = store.week_trial_changes(self.url, "2026-W51")
+        changes = store.week_trial_changes(self.url, "rett", "2026-W51")
         self.assertEqual(
             {c["change"]["change_type"] for c in changes}, {"status_change", "date_shift"}
         )
@@ -525,7 +534,7 @@ class TwoWeekReplayTests(unittest.TestCase):
 
         with self.assertRaises(RuntimeError):
             run_week(self.watch("2026-W51", datetime(2026, 12, 16, 12, tzinfo=UTC), broken))
-        steps = store.done_steps(self.url, "2026-W51")
+        steps = store.done_steps(self.url, "rett", "2026-W51")
         self.assertIn("materiality", steps)
         self.assertNotIn("escalate", steps)
         calls = len(self.registry.calls)
@@ -546,9 +555,9 @@ class TwoWeekReplayTests(unittest.TestCase):
         results = run_week(dry)
         self.assertTrue(results["digest"]["path"].endswith("2026-W51.dry-run.md"))
         self.assertEqual(results["escalate"]["events"][0]["status"], "skipped_disabled")
-        self.assertEqual(store.done_steps(self.url, "2026-W51"), {})
+        self.assertEqual(store.done_steps(self.url, "rett", "2026-W51"), {})
         self.assertEqual(
-            store.watermarks(self.url)["pubmed"], datetime(2026, 12, 9, 12, tzinfo=UTC)
+            store.watermarks(self.url, "rett")["pubmed"], datetime(2026, 12, 9, 12, tzinfo=UTC)
         )
         self.assertEqual(
             [i["identifier"] for i in results["poll"]["polls"]["pubmed"]["new"]], ["PMID:2"]
@@ -564,8 +573,81 @@ class TwoWeekReplayTests(unittest.TestCase):
         self.assertEqual(
             [i["identifier"] for i in results["poll"]["polls"]["pubmed"]["new"]], ["PMID:2"]
         )
-        stored = json.dumps(store.save_events(self.url, "2026-W51", []), default=str)
+        stored = json.dumps(store.save_events(self.url, "rett", "2026-W51", []), default=str)
         self.assertIn("skipped_budget", stored)
+
+    def test_two_diseases_sharing_a_trial_each_see_its_change(self):
+        now1, now2 = (datetime(2026, 12, day, 12, tzinfo=UTC) for day in (9, 16))
+        run_week(self.watch("2026-W50", now1))
+        # The second disease starts later. Its records are already stored for the first one,
+        # but they are new to it, and it has its own baseline, watermarks and digest.
+        first = run_week(self.watch("2026-W50", now1, config=OTHER))
+        self.assertTrue(first["trials"]["baseline"])
+        self.assertEqual(
+            [i["identifier"] for i in first["poll"]["polls"]["pubmed"]["new"]], ["PMID:1"]
+        )
+        self.assertEqual(Path(first["digest"]["path"]).parent.name, "synthetic")
+        text = Path(first["digest"]["path"]).read_text(encoding="utf-8")
+        self.assertIn("# Synthetic disorder weekly watch: 2026-W50", text)
+
+        self.registry.week = 2
+        for config in (CONFIG, OTHER):  # the first run must not hide the change
+            disease = config.disease.id
+            with self.subTest(disease=disease):
+                week = run_week(self.watch("2026-W51", now2, config=config))
+                self.assertEqual(week["trials"]["trials_changed"], 1)
+                [event] = week["escalate"]["events"]
+                self.assertEqual(event["status"], "escalated")
+                self.assertIn(config.disease.name, event["question"])
+                self.assertEqual(len(store.week_trial_changes(self.url, disease, "2026-W51")), 2)
+                history = store.trial_history(self.url, disease, "NCT00000001")
+                self.assertEqual((len(history["versions"]), len(history["changes"])), (2, 2))
+                self.assertEqual(
+                    store.change_counts(self.url, disease)["2026-W51"], {"changes": 2, "trials": 1}
+                )
+                self.assertEqual(store.watermarks(self.url, disease)["pubmed"], now2)
+                self.assertEqual(len(store.events(self.url, disease)), 1)
+        self.assertEqual(len(store.runs(self.url)), 4)
+        self.assertEqual(len(store.runs(self.url, "synthetic")), 2)
+        self.assertEqual(store.other_diseases_cost(self.url, "rett", "2026-W51"), 0.01)
+
+    def test_weekly_budget_is_shared_by_all_diseases(self):
+        now1, now2 = (datetime(2026, 12, day, 12, tzinfo=UTC) for day in (9, 16))
+        # Room for one escalation of up to $0.50: the first run spends $0.01 of it.
+        cap = {"max_cost_all_diseases_usd": 0.505}
+        configs = [copy.replace(config, **cap) for config in (CONFIG, OTHER)]
+        for config in configs:
+            run_week(self.watch("2026-W50", now1, config=config))
+        self.registry.week = 2
+        first, second = (
+            run_week(self.watch("2026-W51", now2, config=config))["escalate"]["events"][0]
+            for config in configs
+        )
+        self.assertEqual(first["status"], "escalated")
+        self.assertEqual(second["status"], "skipped_budget")
+        self.assertEqual(second["reason"], "weekly budget across all diseases reached")
+        self.assertEqual(len(self.escalations), 1)
+
+    def test_extraction_stops_at_what_other_diseases_left(self):
+        config = copy.replace(CONFIG, max_cost_all_diseases_usd=0.02)
+        store.start_run(self.url, "synthetic", "2026-W50")
+        store.save_step(self.url, "synthetic", "2026-W50", "extract", {"cost_usd": 0.02}, None)
+        watch = self.watch("2026-W50", datetime(2026, 12, 9, 12, tzinfo=UTC), config=config)
+        watch.extractor = lambda snapshot_id: self.fail("nothing may be extracted")
+        week = run_week(watch)
+        self.assertEqual(
+            [i["reason"] for i in week["extract"]["overflow"]], ["weekly extraction budget reached"]
+        )
+
+    def test_watch_runs_do_not_overlap(self):
+        watch = self.watch("2026-W50", datetime(2026, 12, 9, 12, tzinfo=UTC), config=OTHER)
+        with (
+            store.exclusive_run(self.url),
+            self.assertRaisesRegex(ValueError, "Another watch run is in progress"),
+        ):
+            run_week(watch)
+        self.assertEqual(store.runs(self.url), [])
+        run_week(watch)  # the lock is released
 
     def test_only_trials_new_to_the_knowledge_base_count_as_new_registrations(self):
         # NCT00000002 was stored before the watch began; its week-1 refresh fails.

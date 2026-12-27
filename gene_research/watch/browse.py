@@ -9,6 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from ..diseases import DEFAULT_DISEASE
 from ..models import Record
 from . import runner, store
 from .digest import CLASSES, listing
@@ -20,6 +21,7 @@ RAN = {"escalated", "escalation_failed"}
 
 
 class WeekSummary(Record):
+    disease: str
     week: str
     started_at: datetime
     finished_at: datetime | None
@@ -111,6 +113,7 @@ def summarize(row: dict, changes: dict[str, int] | None = None) -> WeekSummary:
     events = (results.get("escalate") or results.get("materiality") or {}).get("events")
     escalate = results.get("escalate")
     return WeekSummary(
+        disease=row["disease"],
         week=row["week"],
         started_at=row["started_at"],
         finished_at=row["finished_at"],
@@ -160,14 +163,17 @@ def summarize(row: dict, changes: dict[str, int] | None = None) -> WeekSummary:
     )
 
 
-def list_weeks(url: str) -> list[WeekSummary]:
-    changes = store.change_counts(url)
-    return [summarize(row, changes.get(row["week"])) for row in store.week_runs(url)]
+def list_weeks(url: str, disease: str) -> list[WeekSummary]:
+    changes = store.change_counts(url, disease)
+    return [summarize(row, changes.get(row["week"])) for row in store.week_runs(url, disease)]
 
 
-def _digest(week: str, reports: Path | None) -> tuple[str | None, str | None]:
+def _digest(disease: str, week: str, reports: Path | None) -> tuple[str | None, str | None]:
     """The week's digest, read by name from the reports folder (never a stored path)."""
-    path = (reports or runner.REPORTS) / f"{week}.md"
+    root = reports or runner.REPORTS
+    path = root / disease / f"{week}.md"
+    if disease == DEFAULT_DISEASE and not path.exists():
+        path = root / f"{week}.md"  # weeks written before each disease had its folder
     if not path.exists():
         return None, None
     return path.read_text(encoding="utf-8"), path.name
@@ -183,15 +189,17 @@ def _event_identifier(event: dict) -> str:
     return fact.get("trial_id") or fact.get("identifier") or event["subject"]
 
 
-def week_detail(url: str, week: str, reports: Path | None = None) -> WeekDetail | None:
+def week_detail(
+    url: str, disease: str, week: str, reports: Path | None = None
+) -> WeekDetail | None:
     """One recorded week, or None. Raises OSError when the digest cannot be read."""
-    [row] = store.week_runs(url, week) or [None]
+    [row] = store.week_runs(url, disease, week) or [None]
     if row is None:
         return None
     results = _results(row)
     changes = [
         item | {"summary": TrialChange.model_validate(item["change"]).summary()}
-        for item in store.week_trial_changes(url, week)
+        for item in store.week_trial_changes(url, disease, week)
     ]
     trials_changed = {
         "changes": len(changes),
@@ -207,7 +215,7 @@ def week_detail(url: str, week: str, reports: Path | None = None) -> WeekDetail 
         _event_identifier(event) for event in events or []
     ]
     ids = store.study_ids_for(url, identifiers)
-    digest, digest_name = _digest(week, reports)
+    digest, digest_name = _digest(disease, week, reports)
     summary = summarize(row, trials_changed)
     return WeekDetail(
         summary=summary,
@@ -230,8 +238,8 @@ def week_detail(url: str, week: str, reports: Path | None = None) -> WeekDetail 
     )
 
 
-def list_events(url: str, status: str | None = None) -> list[dict]:
+def list_events(url: str, disease: str, status: str | None = None) -> list[dict]:
     """Materiality events across weeks, with the study each concerns when it is stored."""
-    rows = store.events(url, status)
+    rows = store.events(url, disease, status)
     ids = store.study_ids_for(url, [_event_identifier(row) for row in rows])
     return [row | {"study_id": ids.get(_event_identifier(row))} for row in rows]

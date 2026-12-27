@@ -90,6 +90,24 @@ class WatchApiDatabaseTests(unittest.TestCase):
 
         self.assertEqual(self.client.get("/api/watch/weeks/2026-W01").status_code, 404)
 
+    def test_another_disease_has_its_own_weeks(self):
+        other = {"disease": "synthetic"}
+        with mock.patch.object(api, "list_diseases", return_value=["rett", "synthetic"]):
+            overview = self.client.get("/api/watch/weeks", params=other).json()
+            self.assertEqual(overview, {"weeks": [], "watermarks": {}})
+            detail = self.client.get("/api/watch/weeks/2026-W51", params=other)
+            self.assertEqual(detail.status_code, 404)
+            self.assertEqual(self.client.get("/api/watch/events", params=other).json(), [])
+        self.assertEqual(self.client.get("/api/watch/weeks", params=other).status_code, 422)
+        weeks = self.client.get("/api/watch/weeks", params={"disease": "rett"}).json()["weeks"]
+        self.assertEqual({week["disease"] for week in weeks}, {"rett"})
+
+    def test_a_digest_written_before_disease_folders_is_still_shown(self):
+        reports = self.tmp / "weekly_reports"
+        (reports / "rett" / "2026-W50.md").replace(reports / "2026-W50.md")
+        detail = self.client.get("/api/watch/weeks/2026-W50").json()
+        self.assertIn("weekly watch: 2026-W50", detail["digest"])
+
     def test_events_across_weeks(self):
         [event] = self.client.get("/api/watch/events").json()
         self.assertEqual(event["week"], "2026-W51")

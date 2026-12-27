@@ -10,8 +10,11 @@ the steps that finished and resumes at the first that did not. Steps:
 5. compare      new findings against stored ones (deterministic: reinforces/challenges/...)
 6. materiality  declarative rules -> materiality_event
 7. escalate     bounded Module A runs for events, within the weekly escalation budget
-8. digest       weekly_reports/YYYY-WW.md
+8. digest       weekly_reports/<disease>/YYYY-WW.md
 9. watermarks   advanced only for sources whose poll succeeded
+
+Each disease has its own weeks, watermarks, trial history and events, and its own weekly
+budgets; `max_cost_all_diseases_usd` caps what the watches of one week spend together.
 
 Model calls happen only in `extract` and `escalate`, through injected callables, so the
 watch itself is deterministic and testable without a provider.
@@ -66,6 +69,7 @@ class WatchConfig:
     escalation_max_runs: int
     escalation_max_cost_usd: float
     escalation_preset: EscalationLimits
+    max_cost_all_diseases_usd: float  # per week, extraction and escalations together
 
 
 def load_config(disease: DiseaseProfile, path: Path = CONFIG_FILE) -> WatchConfig:
@@ -86,6 +90,7 @@ def load_config(disease: DiseaseProfile, path: Path = CONFIG_FILE) -> WatchConfi
         escalation_max_runs=raw["escalation"]["max_runs"],
         escalation_max_cost_usd=raw["escalation"]["max_cost_usd"],
         escalation_preset=EscalationLimits.model_validate(raw["escalation"]["preset"]),
+        max_cost_all_diseases_usd=raw["max_cost_all_diseases_usd"],
     )
 
 
@@ -118,6 +123,15 @@ class Watch:
     reports: Path = REPORTS
     disabled: dict[str, str] = field(default_factory=dict)  # why extract/escalate are off
 
+    @property
+    def disease(self) -> str:
+        return self.config.disease.id
+
+
+def run_folder(disease: str, week: str) -> Path:
+    """Trace and process log of one disease's week."""
+    return WATCH_RUNS / disease / week
+
 
 def iso_week(moment: datetime) -> str:
     year, week, _ = moment.isocalendar()
@@ -146,7 +160,7 @@ def step_windows(watch: Watch, results: dict) -> dict:
     if watch.now < week_start:
         raise ValueError(f"Week {watch.week} has not started yet.")
     end = min(watch.now, week_end)
-    marks = store.watermarks(watch.url)
+    marks = store.watermarks(watch.url, watch.disease)
     windows = {}
     for source in watch.config.sources:
         if mark := marks.get(source):
@@ -159,7 +173,7 @@ def step_windows(watch: Watch, results: dict) -> dict:
             "first_poll": source not in marks,
         }
     # Fixed here, like the windows, so a resumed week judges "new" the same way.
-    cutoff = store.records_cutoff(watch.url, watch.week)
+    cutoff = store.records_cutoff(watch.url, watch.disease, watch.week)
     return {"windows": windows, "new_after": cutoff.isoformat() if cutoff else None}
 
 
@@ -174,12 +188,12 @@ def _after(moment: datetime | None, cutoff: datetime | None) -> bool:
 
 
 def _classify(watch: Watch, results: dict, records, saved) -> tuple[list, list]:
-    """(new, updated) items. New: the study was first stored after the cutoff. Updated: an
+    """(new, updated) items. New: first stored for this disease after the cutoff. Updated: an
     older study whose current snapshot was first stored after it. Judged from storage times,
     not from whether this call inserted the row, so records saved by a dry run, an
     interrupted attempt or a search in the web app since the last week still count."""
     cutoff = _new_after(results)
-    first = store.study_first_observed(watch.url, [s.study_id for s in saved])
+    first = store.study_first_collected(watch.url, watch.disease, [s.study_id for s in saved])
     stored = store.snapshot_observed(watch.url, [s.snapshot_id for s in saved])
     new, updated = [], []
     for record, item in zip(records, saved, strict=True):
@@ -298,13 +312,15 @@ def _save_org(watch: Watch, results: dict, updates: list[OrgUpdate]) -> dict:
 def step_trials(watch: Watch, results: dict) -> dict:
     if "clinicaltrials" not in watch.config.sources:
         return {"status": "skipped", "results": 0}
-    baseline = store.is_baseline(watch.url, watch.week)
+    baseline = store.is_baseline(watch.url, watch.disease, watch.week)
     try:
         rows = watch.sources.trial_records(watch.config.disease.watch.condition)
     except SOURCE_ERRORS as error:
         return {"status": "failed", "error": describe_error(error), "results": 0}
     seen = {row["protocolSection"]["identificationModule"]["nctId"] for row in rows}
-    outside = [trial for trial in store.tracked_trial_ids(watch.url) if trial not in seen]
+    outside = [
+        trial for trial in store.tracked_trial_ids(watch.url, watch.disease) if trial not in seen
+    ]
     refreshed, failed = outside[: watch.config.max_tracked_details], []
     for trial in refreshed:
         try:
@@ -316,7 +332,7 @@ def step_trials(watch: Watch, results: dict) -> dict:
     changed = 0
     for row in rows:
         fields = tracked_fields(row)
-        version, previous = store.save_trial_version(watch.url, watch.week, fields)
+        version, previous = store.save_trial_version(watch.url, watch.disease, watch.week, fields)
         if previous is not None:
             changes = diff(previous, fields)
             changed += bool(changes)
@@ -347,11 +363,16 @@ def step_extract(watch: Watch, results: dict) -> dict:
         reason = watch.disabled.get("extract", "extraction disabled")
         outcome["overflow"] = [item | {"reason": reason} for item in candidates]
         return outcome
+    budget = min(
+        watch.config.extraction_max_cost_usd,
+        watch.config.max_cost_all_diseases_usd
+        - store.other_diseases_cost(watch.url, watch.disease, watch.week),
+    )
     for item in candidates:
         if (
             len(outcome["accepted"]) + len(outcome["quarantined"])
             >= (watch.config.extraction_max_records)
-            or outcome["cost_usd"] >= watch.config.extraction_max_cost_usd
+            or outcome["cost_usd"] >= budget
         ):
             outcome["overflow"].append(item | {"reason": "weekly extraction budget reached"})
             continue
@@ -376,7 +397,7 @@ def step_compare(watch: Watch, results: dict) -> dict:
     run_ids = [item["run_id"] for item in results["extract"]["accepted"]]
     if not run_ids:
         return {"relations": [], "extractions": []}
-    new = store.findings(watch.url, run_ids)
+    new = store.findings(watch.url, watch.disease, run_ids)
     relations = [
         {
             "relation": item["relation"],
@@ -386,7 +407,7 @@ def step_compare(watch: Watch, results: dict) -> dict:
             "new": _compact(item["new"]),
             "existing": [_compact(other) for other in item["existing"]],
         }
-        for item in relate(new, store.findings(watch.url))
+        for item in relate(new, store.findings(watch.url, watch.disease))
     ]
     extractions = {}
     for finding in new:
@@ -408,7 +429,7 @@ def step_compare(watch: Watch, results: dict) -> dict:
 
 def _facts(watch: Watch, results: dict) -> list[dict]:
     facts = []
-    for item in store.week_trial_changes(watch.url, watch.week):
+    for item in store.week_trial_changes(watch.url, watch.disease, watch.week):
         change = item["change"]
         facts.append(
             {
@@ -424,11 +445,11 @@ def _facts(watch: Watch, results: dict) -> list[dict]:
         # A trial already in the knowledge base before this week (from a search, or one
         # whose refresh failed earlier) is new to the version history, not a new registration.
         added = {item["identifier"] for item in results["trials"].get("new", [])}
-        for row in store.first_seen_this_week(watch.url, watch.week):
+        for row in store.first_seen_this_week(watch.url, watch.disease, watch.week):
             if row["trial_id"] not in added:
                 continue
             fields = row["fields"]
-            known = store.known_interventions(watch.url, row["trial_id"])
+            known = store.known_interventions(watch.url, watch.disease, row["trial_id"])
             names = [item["name"] for item in fields["interventions"] if item["name"]]
             facts.append(
                 {
@@ -481,7 +502,7 @@ def step_materiality(watch: Watch, results: dict) -> dict:
             for event in events
         ]
     else:
-        rows = store.save_events(watch.url, watch.week, events)
+        rows = store.save_events(watch.url, watch.disease, watch.week, events)
     out = []
     for row in rows:
         event = details.get((row["rule_id"], row["subject"]))
@@ -502,7 +523,9 @@ def step_escalate(watch: Watch, results: dict) -> dict:
     events = [dict(event) for event in results["materiality"]["events"]]
     if not watch.dry_run:
         # A resumed step must see what earlier attempts already escalated.
-        current = {row["id"]: row for row in store.save_events(watch.url, watch.week, [])}
+        current = {
+            row["id"]: row for row in store.save_events(watch.url, watch.disease, watch.week, [])
+        }
         for event in events:
             row = current[event["id"]]
             event |= {
@@ -513,6 +536,9 @@ def step_escalate(watch: Watch, results: dict) -> dict:
                 "report_path": row["escalation_report_path"],
             }
     spent = sum(event.get("cost_usd") or 0.0 for event in events)
+    elsewhere = results["extract"]["cost_usd"] + store.other_diseases_cost(
+        watch.url, watch.disease, watch.week
+    )
     runs = sum(event["status"] in {"escalated", "escalation_failed"} for event in events)
     for event in events:
         if event["status"] != "pending":
@@ -526,6 +552,9 @@ def step_escalate(watch: Watch, results: dict) -> dict:
         ):
             event["status"] = "skipped_budget"
             event["reason"] = "weekly escalation budget reached"
+        elif elsewhere + spent + limits.max_cost_usd > watch.config.max_cost_all_diseases_usd:
+            event["status"] = "skipped_budget"
+            event["reason"] = "weekly budget across all diseases reached"
         else:
             result = watch.escalator(event["question"], event["sub_questions"], limits)
             runs += 1
@@ -553,16 +582,17 @@ def step_escalate(watch: Watch, results: dict) -> dict:
 
 # Step 8.
 def step_digest(watch: Watch, results: dict) -> dict:
-    watch.reports.mkdir(parents=True, exist_ok=True)
+    folder = watch.reports / watch.disease
+    folder.mkdir(parents=True, exist_ok=True)
     name = f"{watch.week}.dry-run.md" if watch.dry_run else f"{watch.week}.md"
-    path = watch.reports / name
+    path = folder / name
     reports = {}
     for event in results["escalate"]["events"]:
         if event.get("report_path") and Path(event["report_path"]).exists():
             reports[event["run_id"]] = Path(event["report_path"]).read_text(encoding="utf-8")
     changes = [
         item | {"summary": TrialChange.model_validate(item["change"]).summary()}
-        for item in store.week_trial_changes(watch.url, watch.week)
+        for item in store.week_trial_changes(watch.url, watch.disease, watch.week)
     ]
     view = results | {"trial_changes": _jsonable(changes)}
     text = digest.render(watch.week, view, watch.config, watch.now, watch.dry_run, reports)
@@ -587,7 +617,7 @@ def step_watermarks(watch: Watch, results: dict) -> dict:
         for source in watch.config.sources
         if _source_ok(results, source)
     }
-    store.advance_watermarks(watch.url, advanced)
+    store.advance_watermarks(watch.url, watch.disease, advanced)
     return {
         "advanced": {source: moment.isoformat() for source, moment in advanced.items()},
         "kept": [source for source in watch.config.sources if source not in advanced],
@@ -612,13 +642,18 @@ def run_week(watch: Watch) -> dict:
 
     A dry run makes no model calls, records no steps and leaves the watermarks; it still
     saves the retrieved records and trial versions (idempotent writes to the knowledge base)
-    and writes `weekly_reports/YYYY-WW.dry-run.md`. Because "new" is judged from storage
+    and writes `weekly_reports/<disease>/YYYY-WW.dry-run.md`. Because "new" is judged from storage
     times against the previous week's run (`windows.new_after`), the real run of the week
-    still reports what the dry run saved.
+    still reports what the dry run saved. Raises ValueError while another watch is running.
     """
-    results = {} if watch.dry_run else store.done_steps(watch.url, watch.week)
+    with store.exclusive_run(watch.url):
+        return _run_steps(watch)
+
+
+def _run_steps(watch: Watch) -> dict:
+    results = {} if watch.dry_run else store.done_steps(watch.url, watch.disease, watch.week)
     if not watch.dry_run:
-        store.start_run(watch.url, watch.week)
+        store.start_run(watch.url, watch.disease, watch.week)
     for name, step in STEPS:
         if name in results:
             continue
@@ -626,11 +661,13 @@ def run_week(watch: Watch) -> dict:
             result = _jsonable(step(watch, results))
         except Exception as error:
             if not watch.dry_run:
-                store.save_step(watch.url, watch.week, name, None, describe_error(error))
+                store.save_step(
+                    watch.url, watch.disease, watch.week, name, None, describe_error(error)
+                )
             raise
         results[name] = result
         if not watch.dry_run:
-            store.save_step(watch.url, watch.week, name, result, None)
+            store.save_step(watch.url, watch.disease, watch.week, name, result, None)
     if not watch.dry_run:
-        store.finish_run(watch.url, watch.week, results["digest"]["path"])
+        store.finish_run(watch.url, watch.disease, watch.week, results["digest"]["path"])
     return results

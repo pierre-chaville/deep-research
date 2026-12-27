@@ -428,8 +428,7 @@ def cmd_watch_run(args, parser) -> None:
     url = require_database(parser)
     archive = archive_or_error(parser)
     try:
-        # One disease until the watch tables are kept per disease.
-        disease = load_disease(DEFAULT_DISEASE)
+        disease = load_disease(args.disease)
         config, rules = runner.load_config(disease), load_rules(disease)
     except (OSError, ValueError, KeyError, tomllib.TOMLDecodeError, ValidationError) as error:
         parser.error(f"Invalid watch configuration: {error}")
@@ -448,7 +447,9 @@ def cmd_watch_run(args, parser) -> None:
             disabled[step] = f"--no-{'extract' if step == 'extract' else 'escalation'}"
         elif not key:
             disabled[step] = "OPENROUTER_API_KEY is not set"
-    tracer = Tracer(runner.WATCH_RUNS / week / "trace.jsonl", run_id=f"watch-{week}")
+    tracer = Tracer(
+        runner.run_folder(disease.id, week) / "trace.jsonl", run_id=f"watch-{disease.id}-{week}"
+    )
     with httpx.Client(timeout=30) as client, httpx.Client(timeout=120) as llm_client:
         sources = Sources(
             client,
@@ -497,6 +498,7 @@ def cmd_watch_run(args, parser) -> None:
     print(
         json.dumps(
             {
+                "disease": disease.id,
                 "week": week,
                 "digest": results["digest"]["path"],
                 "failed_sources": sorted(
@@ -527,7 +529,9 @@ def cmd_watch_status(args, parser) -> None:
 
     url = require_database(parser)
     try:
-        runs, marks = store.runs(url), store.watermarks(url)
+        runs = store.runs(url, args.disease)
+        diseases = [args.disease] if args.disease else sorted({run["disease"] for run in runs})
+        marks = {disease: store.watermarks(url, disease) for disease in diseases}
     except psycopg.Error:
         raise SystemExit(
             "Could not read the watch tables. Run `python -m gene_research migrate`."
@@ -537,9 +541,12 @@ def cmd_watch_status(args, parser) -> None:
     for run in runs:
         failed = ", ".join(run["steps_failed"] or []) or "none"
         state = "finished" if run["finished_at"] else f"{run['steps_done']}/9 steps"
-        print(f"{run['week']}\t{state}\tfailed steps: {failed}\t{run['digest_path'] or ''}")
-    for source, moment in sorted(marks.items()):
-        print(f"watermark\t{source}\t{moment:%Y-%m-%d %H:%M UTC}")
+        print(
+            f"{run['disease']}\t{run['week']}\t{state}\tfailed steps: {failed}\t{run['digest_path'] or ''}"
+        )
+    for disease in diseases:
+        for source, moment in sorted(marks[disease].items()):
+            print(f"{disease}\twatermark\t{source}\t{moment:%Y-%m-%d %H:%M UTC}")
 
 
 def add_budget_arguments(parser: argparse.ArgumentParser) -> None:
@@ -643,6 +650,12 @@ def build_parser() -> argparse.ArgumentParser:
     watch_parser = commands.add_parser("watch", help="Weekly watch (Module C)")
     watch_commands = watch_parser.add_subparsers(dest="watch_command", required=True)
     watch_run_parser = watch_commands.add_parser("run", help="Run or resume one ISO week")
+    watch_run_parser.add_argument(
+        "--disease",
+        choices=list_diseases(),
+        default=DEFAULT_DISEASE,
+        help=f"Disease to watch (default: {DEFAULT_DISEASE}); run once per disease",
+    )
     watch_run_parser.add_argument("--week", help="ISO week such as 2026-W52 (default: current)")
     watch_run_parser.add_argument(
         "--dry-run",
@@ -657,6 +670,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     watch_run_parser.set_defaults(handler=cmd_watch_run, parser=watch_run_parser)
     watch_status_parser = watch_commands.add_parser("status", help="Recent weeks and watermarks")
+    watch_status_parser.add_argument(
+        "--disease", choices=list_diseases(), help="Only this disease (default: all)"
+    )
     watch_status_parser.set_defaults(handler=cmd_watch_status, parser=watch_status_parser)
     return parser
 

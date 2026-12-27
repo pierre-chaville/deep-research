@@ -1,4 +1,4 @@
-"""Migration 009 on a database that already holds data. Records are synthetic (PMIDs 1-4)."""
+"""Migrations 009 and 010 on a database that already holds data. Records are synthetic (PMIDs 1-4)."""
 
 import os
 import unittest
@@ -6,8 +6,9 @@ import unittest
 import psycopg
 import test_kb  # a module import, so its test classes are not collected twice
 
-from gene_research.database import migrate, run_result, save_studies
+from gene_research.database import ROOT, migrate, run_result, save_studies
 from gene_research.models import SourceRecord, StudyExtraction
+from gene_research.watch import store
 
 QUOTE = 'The label "modality": "mecp2_reactivation" is only quoted here.'
 
@@ -74,6 +75,45 @@ class DiseaseMigrationTests(unittest.TestCase):
         [other] = save_studies(self.url, [record("2")], "synthetic")
         migrate(self.url)
         self.assertEqual(self.diseases(), [(study, "rett"), (other.study_id, "synthetic")])
+
+    def test_an_existing_watch_becomes_the_rett_watch(self):
+        with psycopg.connect(self.url) as conn:  # rebuild the watch tables as they were
+            conn.execute(
+                "DROP TABLE watch_run, watch_step, watch_watermark, trial_version, trial_change, "
+                "materiality_event"
+            )
+            conn.execute((ROOT / "migrations" / "008_watch.sql").read_text(encoding="utf-8"))
+            conn.execute("INSERT INTO watch_run (week) VALUES ('2026-W50')")
+            conn.execute(
+                "INSERT INTO watch_step (week, step, status, result) "
+                "VALUES ('2026-W50', 'poll', 'done', '{\"polls\": {}}')"
+            )
+            conn.execute("INSERT INTO watch_watermark VALUES ('pubmed', '2026-12-09T12:00:00Z')")
+            for number in (1, 2):
+                conn.execute(
+                    "INSERT INTO trial_version (trial_id, content_hash, fields, observed_week) "
+                    "VALUES ('NCT00000001', %s, '{}', '2026-W50')",
+                    (f"synthetic-{number}",),
+                )
+            conn.execute(
+                "INSERT INTO materiality_event (week, rule_id, subject, question, facts, status) "
+                "VALUES ('2026-W50', 'r', 'NCT00000001', 'q', '[]', 'pending')"
+            )
+        for _ in range(2):  # a rerun changes nothing
+            migrate(self.url)
+            [run] = store.runs(self.url)
+            self.assertEqual((run["disease"], run["week"]), ("rett", "2026-W50"))
+            self.assertEqual(
+                store.done_steps(self.url, "rett", "2026-W50"), {"poll": {"polls": {}}}
+            )
+            self.assertEqual(list(store.watermarks(self.url, "rett")), ["pubmed"])
+            history = store.trial_history(self.url, "rett", "NCT00000001")
+            self.assertEqual(len(history["versions"]), 2)
+            self.assertEqual(len(store.events(self.url, "rett")), 1)
+        store.start_run(self.url, "synthetic", "2026-W50")  # the same week, another disease
+        self.assertEqual(len(store.runs(self.url)), 2)
+        with psycopg.connect(self.url) as conn, self.assertRaises(psycopg.errors.NotNullViolation):
+            conn.execute("INSERT INTO watch_run (week) VALUES ('2026-W51')")
 
     def test_merged_studies_keep_both_diseases(self):
         [first] = save_studies(self.url, [record("3")], "rett")

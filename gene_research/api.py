@@ -436,7 +436,10 @@ def kb_study(study_id: Annotated[int, Path(ge=1)]) -> KbStudyResponse:
         if page is None:
             raise HTTPException(404, f"No stored study {study_id}.")
         ncts = [i["identifier"].upper() for i in page["identifiers"] if i["scheme"] == "nct"]
-        trial = watch_store.trial_history(url, ncts[0]) if ncts else None
+        # Watch history is per disease: show the default one's when the study belongs to it.
+        diseases = page["diseases"]
+        disease = DEFAULT_DISEASE if DEFAULT_DISEASE in diseases else next(iter(diseases), "")
+        trial = watch_store.trial_history(url, disease, ncts[0]) if ncts else None
         weeks = watch_store.weeks_listing_study(url, study_id)
     except psycopg.Error as error:
         raise _kb_error(error) from None
@@ -461,6 +464,13 @@ def kb_study(study_id: Annotated[int, Path(ge=1)]) -> KbStudyResponse:
     )
 
 
+def watched_disease(disease: Disease) -> str:
+    return disease or DEFAULT_DISEASE
+
+
+WatchDisease = Annotated[str, Depends(watched_disease)]
+
+
 class WatchOverview(Record):
     weeks: list[watch_browse.WeekSummary]
     watermarks: dict[str, datetime] = Field(
@@ -469,21 +479,22 @@ class WatchOverview(Record):
 
 
 @app.get("/api/watch/weeks", response_model=WatchOverview)
-def watch_weeks() -> WatchOverview:
+def watch_weeks(disease: WatchDisease) -> WatchOverview:
     url = _kb_url()
     try:
         return WatchOverview(
-            weeks=watch_browse.list_weeks(url), watermarks=watch_store.watermarks(url)
+            weeks=watch_browse.list_weeks(url, disease),
+            watermarks=watch_store.watermarks(url, disease),
         )
     except psycopg.Error as error:
         raise _kb_error(error) from None
 
 
 @app.get("/api/watch/weeks/{week}", response_model=watch_browse.WeekDetail)
-def watch_week(week: Week) -> watch_browse.WeekDetail:
+def watch_week(week: Week, disease: WatchDisease) -> watch_browse.WeekDetail:
     url = _kb_url()
     try:
-        detail = watch_browse.week_detail(url, week)
+        detail = watch_browse.week_detail(url, disease, week)
     except psycopg.Error as error:
         raise _kb_error(error) from None
     except OSError:
@@ -494,9 +505,9 @@ def watch_week(week: Week) -> watch_browse.WeekDetail:
 
 
 @app.get("/api/watch/events", response_model=list[dict[str, Any]])
-def watch_events(status: EventStatus | None = None) -> list[dict[str, Any]]:
+def watch_events(disease: WatchDisease, status: EventStatus | None = None) -> list[dict[str, Any]]:
     try:
-        return watch_browse.list_events(_kb_url(), status)
+        return watch_browse.list_events(_kb_url(), disease, status)
     except psycopg.Error as error:
         raise _kb_error(error) from None
 
@@ -641,12 +652,12 @@ def _checked_spent_today() -> float:
         ) from None
 
 
-def _watch_config() -> watch_runner.WatchConfig:
-    return watch_runner.load_config(load_disease(DEFAULT_DISEASE))
+def _watch_config(disease: str = DEFAULT_DISEASE) -> watch_runner.WatchConfig:
+    return watch_runner.load_config(load_disease(disease))
 
 
-def _watch_worst_case() -> float:
-    config = _watch_config()
+def _watch_worst_case(disease: str) -> float:
+    config = _watch_config(disease)
     return config.extraction_max_cost_usd + config.escalation_max_cost_usd * jobs.OVERRUN
 
 
@@ -719,7 +730,7 @@ def launch_status() -> LaunchStatus:
     finished = None
     if url := database_url():
         try:
-            rows = watch_store.week_runs(url, week)
+            rows = watch_store.week_runs(url, DEFAULT_DISEASE, week)
             finished = bool(rows and rows[0]["finished_at"])
         except psycopg.Error:
             finished = None
@@ -817,12 +828,14 @@ def resume_research(run_id: RunId, settings: Launch) -> Launched:
 
 
 class WatchLaunch(Record):
+    disease: str = DEFAULT_DISEASE
     week: str | None = Field(default=None, pattern=r"^\d{4}-W\d{2}$")
 
 
 @app.post("/api/launch/watch", response_model=Launched)
 def launch_watch(body: WatchLaunch, settings: Launch) -> Launched:
     url = _kb_url()
+    known_disease(body.disease)
     week = body.week or watch_runner.iso_week(datetime.now(UTC))
     try:
         start, _ = watch_runner.week_bounds(week)
@@ -831,22 +844,22 @@ def launch_watch(body: WatchLaunch, settings: Launch) -> Launched:
     if start > datetime.now(UTC):
         raise HTTPException(422, f"Week {week} has not started yet.")
     try:
-        rows = watch_store.week_runs(url, week)
+        rows = watch_store.week_runs(url, body.disease, week)
     except psycopg.Error as error:
         raise _kb_error(error) from None
     if rows and rows[0]["finished_at"]:
         raise HTTPException(409, f"Week {week} is already finished.")
     _refuse_if_busy()
     try:
-        worst = _watch_worst_case()
+        worst = _watch_worst_case(body.disease)
     except (OSError, ValueError, KeyError) as error:
         raise HTTPException(500, f"Invalid watch configuration: {error}") from None
     try:
         jobs.check_daily(settings, _checked_spent_today(), worst)
     except jobs.LaunchError as error:
         raise HTTPException(error.status, str(error)) from None
-    log = watch_runner.WATCH_RUNS / week / "process.log"
-    _launch("watch", week, ["watch", "run", "--week", week], log, worst)
+    log = watch_runner.run_folder(body.disease, week) / "process.log"
+    _launch("watch", week, ["watch", "run", "--disease", body.disease, "--week", week], log, worst)
     return Launched(kind="watch", key=week, max_cost_usd=worst)
 
 
@@ -868,8 +881,8 @@ def run_log(run_id: RunId) -> LogResponse:
 
 
 @app.get("/api/watch/weeks/{week}/log", response_model=LogResponse)
-def watch_log(week: Week) -> LogResponse:
-    return LogResponse(lines=jobs.tail(watch_runner.WATCH_RUNS / week / "process.log"))
+def watch_log(week: Week, disease: WatchDisease) -> LogResponse:
+    return LogResponse(lines=jobs.tail(watch_runner.run_folder(disease, week) / "process.log"))
 
 
 class ScoreRequest(Record):

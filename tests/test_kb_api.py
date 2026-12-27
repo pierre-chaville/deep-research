@@ -142,9 +142,10 @@ class KbApiDatabaseTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         make_run(Path(tmp.name))
-        store.start_run(self.url, "2026-W50")
+        store.start_run(self.url, "rett", "2026-W50")
         store.save_step(
             self.url,
+            "rett",
             "2026-W50",
             "poll",
             {"polls": {"pubmed": {"new": [{"study_id": self.adult}]}}},
@@ -153,14 +154,18 @@ class KbApiDatabaseTests(unittest.TestCase):
         with mock.patch.object(browse, "RUNS", Path(tmp.name)):
             page = self.client.get(f"/api/kb/studies/{self.adult}").json()
         self.assertEqual(page["research_runs"][0]["entry_ids"], ["E1"])
-        self.assertEqual(page["watch_weeks"], [{"week": "2026-W50", "steps": ["poll"]}])
+        self.assertEqual(
+            page["watch_weeks"], [{"disease": "rett", "week": "2026-W50", "steps": ["poll"]}]
+        )
 
         # A trial with two stored versions and one typed change.
         row = trial_row()
         save_studies(self.url, [parse_study(row)], "rett")
-        store.save_trial_version(self.url, "2026-W50", tracked_fields(row))
+        store.save_trial_version(self.url, "rett", "2026-W50", tracked_fields(row))
         changed = trial_row(overallStatus="COMPLETED")
-        version, previous = store.save_trial_version(self.url, "2026-W51", tracked_fields(changed))
+        version, previous = store.save_trial_version(
+            self.url, "rett", "2026-W51", tracked_fields(changed)
+        )
         changes = diff(previous, tracked_fields(changed))
         store.save_trial_changes(
             self.url, "2026-W51", "NCT00000001", previous["version_id"], version, changes
