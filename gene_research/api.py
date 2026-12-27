@@ -26,6 +26,7 @@ from .database import (
     study_identifiers,
     urls_with_extractions,
 )
+from .diseases import DEFAULT_DISEASE, load_disease
 from .http import HttpGateway
 from .llm import DEFAULT_EMBEDDING_MODEL, LLMError, OpenRouter, research_models
 from .models import (
@@ -621,8 +622,12 @@ def _checked_spent_today() -> float:
         ) from None
 
 
+def _watch_config() -> watch_runner.WatchConfig:
+    return watch_runner.load_config(load_disease(DEFAULT_DISEASE))
+
+
 def _watch_worst_case() -> float:
-    config = watch_runner.load_config()
+    config = _watch_config()
     return config.extraction_max_cost_usd + config.escalation_max_cost_usd * jobs.OVERRUN
 
 
@@ -682,7 +687,7 @@ def launch_status() -> LaunchStatus:
         runs = []
     week = watch_runner.iso_week(datetime.now(UTC))
     try:
-        config = watch_runner.load_config()
+        config = _watch_config()
         worst = config.extraction_max_cost_usd + config.escalation_max_cost_usd * jobs.OVERRUN
         watch_limits = {
             "extraction_max_records": config.extraction_max_records,
@@ -747,6 +752,10 @@ def launch_research(body: ResearchLaunch, settings: Launch) -> Launched:
         )
     if not setting("OPENROUTER_API_KEY"):
         raise HTTPException(503, "Set OPENROUTER_API_KEY in .env to run the research agent.")
+    try:
+        disease = load_disease(DEFAULT_DISEASE)
+    except ValueError as error:
+        raise HTTPException(500, str(error)) from None
     _refuse_if_busy()
     worst = body.limits.max_cost_usd * jobs.OVERRUN
     try:
@@ -758,6 +767,7 @@ def launch_research(body: ResearchLaunch, settings: Launch) -> Launched:
         body.limits,
         research_models(),
         body.analogist,
+        disease,
         runs=browse.RUNS,
     )
     run_id = ws.root.name

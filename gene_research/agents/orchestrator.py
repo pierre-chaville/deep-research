@@ -7,6 +7,7 @@ from its files. Budgets are enforced by BudgetGuard (tools, task) and BudgetMidd
 """
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from deepagents import (
@@ -26,6 +27,7 @@ from langgraph.errors import GraphRecursionError
 from langgraph.types import Command
 
 from .. import extraction
+from ..diseases import DiseaseProfile, run_disease
 from ..sources import Sources
 from . import prompts
 from .budget import BudgetExhausted, BudgetGuard, BudgetLimits, BudgetMiddleware
@@ -61,8 +63,8 @@ class RoleModel:
 @dataclass(frozen=True)
 class SubAgentRole:
     name: str
-    description: str
-    prompt: str
+    description: str  # may name {disease} and {related_field}
+    prompt: Callable[[DiseaseProfile], str]
     tools: tuple[str, ...]
     report: type
     role: str  # "orchestrator" (sol) or "subagent" (luna)
@@ -73,7 +75,7 @@ ROLES = (
         "citation-explorer",
         "Searches sources and traverses citation graphs (backward and forward) to find seminal "
         "papers, follow-ups and replications. Returns graph counts and frontier identifiers.",
-        prompts.EXPLORER,
+        prompts.explorer,
         ("search_literature", "expand_citations", "score_frontier", "plan_read"),
         ExplorationReport,
         "subagent",
@@ -82,7 +84,7 @@ ROLES = (
         "deep-reader",
         "Reads abstracts, registry fields and open-access full text of named records and "
         "records verified quotes in the evidence ledger. Returns entry IDs and key findings.",
-        prompts.READER,
+        prompts.reader,
         (
             "search_literature",
             "get_passages",
@@ -98,7 +100,7 @@ ROLES = (
         "critic",
         "Adversarial verifier: searches for null results, failed replications, methodological "
         "flaws and translational gaps for named sub-questions, and records checks.",
-        prompts.CRITIC,
+        prompts.critic,
         (
             "search_literature",
             "expand_citations",
@@ -113,9 +115,9 @@ ROLES = (
     ),
     SubAgentRole(
         "cross-disease-analogist",
-        "Investigates adjacent neurodevelopmental disorders for mechanisms or modalities that "
-        "could transfer to Rett syndrome. Use only when an analogy is relevant.",
-        prompts.ANALOGIST,
+        "Investigates adjacent {related_field} for mechanisms or modalities that "
+        "could transfer to {disease}. Use only when an analogy is relevant.",
+        prompts.analogist,
         ("search_literature", "expand_citations", "get_passages", "record_evidence", "plan_read"),
         AnalogyReport,
         "subagent",
@@ -266,8 +268,10 @@ def build_agent(ctx: RunContext, orchestrator: RoleModel, subagent: RoleModel, a
         subagents.append(
             SubAgent(
                 name=role.name,
-                description=role.description,
-                system_prompt=role.prompt,
+                description=role.description.format(
+                    disease=ctx.disease.name, related_field=ctx.disease.related_field
+                ),
+                system_prompt=role.prompt(ctx.disease),
                 tools=[tools[name] for name in role.tools],
                 model=role_model.model,
                 middleware=[BudgetMiddleware(ctx.guard, role_model.model_id, role.name)],
@@ -278,7 +282,7 @@ def build_agent(ctx: RunContext, orchestrator: RoleModel, subagent: RoleModel, a
     return create_deep_agent(
         model=orchestrator.model,
         tools=[tools[name] for name in ORCHESTRATOR_TOOLS],
-        system_prompt=prompts.ORCHESTRATOR,
+        system_prompt=prompts.orchestrator(ctx.disease),
         subagents=subagents,
         backend=FilesystemBackend(root_dir=ctx.workspace.root, virtual_mode=True),
         permissions=PERMISSIONS,
@@ -295,6 +299,7 @@ def start(
     limits: BudgetLimits,
     model_ids: dict,
     analogist: bool,
+    disease: DiseaseProfile,
     runs=RUNS,
     seed_sub_questions: list[str] | None = None,
     seeded_by: str | None = None,
@@ -307,6 +312,7 @@ def start(
         "run.json",
         {
             "run_id": run_id,
+            "disease": disease.id,
             "question": question,
             "limits": limits.model_dump(),
             "models": model_ids,
@@ -356,7 +362,7 @@ def run(
     """
     meta = ws.read_json("run.json")
     guard = BudgetGuard(BudgetLimits.model_validate(meta["limits"]), ws.read_json("budget.json"))
-    ctx = RunContext(ws, sources, guard, meta)
+    ctx = RunContext(ws, sources, guard, meta, run_disease(meta))
     agent = build_agent(ctx, orchestrator, subagent, meta["analogist"])
     if resume:
         state = ws.state()

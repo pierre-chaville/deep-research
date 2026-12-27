@@ -9,7 +9,8 @@
 # A match becomes a materiality_event. Within the weekly escalation budget (config/watch.toml)
 # it starts a bounded Module A run seeded with `question` and `sub_questions`.
 # Template fields: {trial_id} {title} {phases} {interventions} {change} {identifier}
-# {endpoint} {modalities}. A missing value reads "not stated".
+# {endpoint} {modalities}, plus {disease} and {genes} from the disease profile
+# (config/diseases/). A missing value reads "not stated".
 # Phase values are ClinicalTrials.gov's: EARLY_PHASE1, PHASE1, PHASE2, PHASE3, PHASE4, NA.
 
 [[rule]]
@@ -17,10 +18,10 @@ id = "results_posted"
 description = "A tracked trial posted results on ClinicalTrials.gov."
 kind = "trial_change"
 change_types = ["results_posted"]
-question = "Registry record {trial_id} ({title}) posted results this week. What do the posted results and any publications of this trial report, and how do they compare with earlier evidence for {interventions} in Rett syndrome?"
+question = "Registry record {trial_id} ({title}) posted results this week. What do the posted results and any publications of this trial report, and how do they compare with earlier evidence for {interventions} in {disease}?"
 sub_questions = [
     "What do the results posted for {trial_id} report for its primary and secondary outcomes?",
-    "Which publications report results of {trial_id} or of {interventions} in Rett syndrome, and do they agree?",
+    "Which publications report results of {trial_id} or of {interventions} in {disease}, and do they agree?",
 ]
 
 [[rule]]
@@ -29,10 +30,10 @@ description = "A phase 2 or 3 trial changed overall status."
 kind = "trial_change"
 change_types = ["status_change"]
 phases = ["PHASE2", "PHASE3"]
-question = "Registry record {trial_id} ({title}, {phases}) changed status this week ({change}). What is known about the reason and about the evidence for {interventions} in Rett syndrome?"
+question = "Registry record {trial_id} ({title}, {phases}) changed status this week ({change}). What is known about the reason and about the evidence for {interventions} in {disease}?"
 sub_questions = [
     "What does the registry record of {trial_id} state about the status change and any stated reason?",
-    "What published evidence exists for {interventions} in Rett syndrome?",
+    "What published evidence exists for {interventions} in {disease}?",
 ]
 
 [[rule]]
@@ -41,19 +42,19 @@ description = "A new phase 1 trial of an intervention not yet in the knowledge b
 kind = "new_trial"
 phases = ["EARLY_PHASE1", "PHASE1"]
 require_new_intervention = true
-question = "A new early-phase trial {trial_id} ({title}) tests {new_interventions}. What preclinical and clinical evidence supports this intervention for Rett syndrome?"
+question = "A new early-phase trial {trial_id} ({title}) tests {new_interventions}. What preclinical and clinical evidence supports this intervention for {disease}?"
 sub_questions = [
-    "What preclinical evidence (animal or cell models) exists for {new_interventions} in Rett syndrome or MECP2 models?",
-    "Is there earlier human evidence for {new_interventions} in Rett syndrome or related conditions?",
+    "What preclinical evidence (animal or cell models) exists for {new_interventions} in {disease} or {genes} models?",
+    "Is there earlier human evidence for {new_interventions} in {disease} or related conditions?",
 ]
 
 [[rule]]
-id = "mecp2_targeted_outcome"
-description = "A new extraction reports an outcome for a gene therapy, MECP2 reactivation, RNA editing or ASO approach."
+id = "gene_targeted_outcome"
+description = "A new extraction reports an outcome for a gene therapy, gene reactivation, RNA editing or ASO approach."
 kind = "extraction"
 modalities = ["gene_therapy", "mecp2_reactivation", "rna_editing", "aso"]
 require_result = true
-question = "{identifier} ({title}) reports an outcome for a {modalities} approach. What does it show, in which models or patients, and how does it fit earlier evidence for MECP2-targeted therapies?"
+question = "{identifier} ({title}) reports an outcome for a {modalities} approach. What does it show, in which models or patients, and how does it fit earlier evidence for {genes}-targeted therapies?"
 sub_questions = [
     "What outcomes does {identifier} report, in which model or population, and with what uncertainty?",
     "What earlier evidence exists for the same {modalities} approach, and does it agree?",

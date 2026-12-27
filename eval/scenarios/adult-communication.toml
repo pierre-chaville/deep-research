@@ -1,5 +1,6 @@
 # Benchmark 4 from ARCHITECTURE.md. Property checks only; there is no expected answer.
 name = "adult-communication"
+disease = "rett"
 question = "Are there studies focused on improving communication in adult women with Rett syndrome?"
 
 # Pairs of identifiers that must both appear in a contradicting or non-replicating check. Used by

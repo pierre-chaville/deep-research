@@ -1,12 +1,13 @@
 # AGENTS.md
 
-Genetic Disease Research Assistant is an evidence-grounded literature research tool for genetic diseases. Rett syndrome is the first, and so far the only, disease it supports: prompts, relevance filters and watch settings are still specific to it. It is research assistance, not clinical advice. It provides live literature search, optional PostgreSQL persistence, OpenRouter extraction into a queryable knowledge base (Module B), a multi-hop research agent on LangChain Deep Agents (Module A, `gene_research/agents/`) and a weekly watch with trial diffs and escalation (Module C, `gene_research/watch/`). The web app shows research runs, the knowledge base, the weekly watch and evaluations, and can start research runs and watch weeks (local, off unless `GENE_RESEARCH_WEB_LAUNCH=1`; see [FRONTEND_PLAN.md](FRONTEND_PLAN.md)). See [ARCHITECTURE.md](ARCHITECTURE.md) for the target design and [README.md](README.md) for setup.
+Genetic Disease Research Assistant is an evidence-grounded literature research tool for genetic diseases. Rett syndrome is the first, and so far the only, disease with a profile (`config/diseases/`); the knowledge base and the weekly watch do not separate diseases yet. It is research assistance, not clinical advice. It provides live literature search, optional PostgreSQL persistence, OpenRouter extraction into a queryable knowledge base (Module B), a multi-hop research agent on LangChain Deep Agents (Module A, `gene_research/agents/`) and a weekly watch with trial diffs and escalation (Module C, `gene_research/watch/`). The web app shows research runs, the knowledge base, the weekly watch and evaluations, and can start research runs and watch weeks (local, off unless `GENE_RESEARCH_WEB_LAUNCH=1`; see [FRONTEND_PLAN.md](FRONTEND_PLAN.md)). See [ARCHITECTURE.md](ARCHITECTURE.md) for the target design and [README.md](README.md) for setup.
 
 ## Layout
 
 | Path | Responsibility | Instructions |
 | --- | --- | --- |
 | `gene_research/` | Python backend: FastAPI app, Pydantic models, source connectors, persistence | [gene_research/AGENTS.md](gene_research/AGENTS.md) |
+| `config/` | Disease profiles (`diseases/*.toml`), watch settings, materiality rules, model prices | [gene_research/AGENTS.md](gene_research/AGENTS.md) |
 | `migrations/` | Plain SQL schema files applied by `gene_research/migrate.py` | [gene_research/AGENTS.md](gene_research/AGENTS.md) |
 | `tests/` | Python `unittest` suite | [gene_research/AGENTS.md](gene_research/AGENTS.md) |
 | `frontend/` | Vue 3 + Vite web app (JavaScript, Tailwind CSS v4, Headless UI) | [frontend/AGENTS.md](frontend/AGENTS.md) |

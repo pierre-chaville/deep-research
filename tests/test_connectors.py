@@ -7,6 +7,7 @@ from pathlib import Path
 import httpx
 
 from gene_research.archive import Archive
+from gene_research.diseases import load_disease
 from gene_research.http import HttpGateway
 from gene_research.sources import biorxiv, ctis, irsf, openalex, rsrt, trials
 
@@ -117,6 +118,9 @@ def preprint(number, title, abstract="Synthetic abstract.", version="1"):
     }
 
 
+RETT = load_disease("rett")
+
+
 class BiorxivTests(unittest.TestCase):
     def test_pages_window_and_keeps_only_rett_relevant_preprints(self):
         paths = []
@@ -133,7 +137,9 @@ class BiorxivTests(unittest.TestCase):
                 message = {"status": "ok", "cursor": 30, "count": 1, "total": "31"}
             return httpx.Response(200, json={"messages": [message], "collection": rows})
 
-        studies = biorxiv.preprints(gateway(handler), date(2026, 1, 1), date(2026, 1, 7))
+        studies = biorxiv.preprints(
+            gateway(handler), date(2026, 1, 1), date(2026, 1, 7), RETT.is_relevant
+        )
         self.assertEqual(
             paths,
             [
@@ -157,6 +163,7 @@ class BiorxivTests(unittest.TestCase):
                 gateway(lambda request: httpx.Response(200, json=empty)),
                 date(2026, 1, 1),
                 date(2026, 1, 1),
+                RETT.is_relevant,
                 server="medrxiv",
             ),
             [],
@@ -170,11 +177,16 @@ class BiorxivTests(unittest.TestCase):
                 gateway(lambda request: httpx.Response(200, json=full)),
                 date(2026, 1, 1),
                 date(2026, 6, 1),
+                RETT.is_relevant,
                 max_pages=2,
             )
         with self.assertRaises(ValueError):
             biorxiv.preprints(
-                gateway(lambda request: None), date(2026, 1, 1), date(2026, 1, 1), "arxiv"
+                gateway(lambda request: None),
+                date(2026, 1, 1),
+                date(2026, 1, 1),
+                RETT.is_relevant,
+                "arxiv",
             )
 
 

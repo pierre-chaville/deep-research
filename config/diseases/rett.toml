@@ -1,0 +1,33 @@
+# Disease profile: everything the app needs to know about one disease. The file name is the
+# disease ID (`--disease rett`, `disease` in run.json). Fields: gene_research/diseases.py.
+# Profiles are reviewed by hand: check gene symbols, synonyms and queries before adding one.
+
+name = "Rett syndrome"
+# Short form the critic combines with other words in searches ("<endpoint> adults Rett").
+short_name = "Rett"
+genes = ["MECP2"]
+# Gene symbols as written for animal models (mouse convention), used in search templates.
+animal_genes = ["Mecp2"]
+# Whole words or phrases, case-insensitive. A preprint, or a paper in the citation graph,
+# counts as relevant when its text contains one of them. Avoid symbols that are also words.
+relevance_terms = ["rett", "mecp2"]
+# Where the cross-disease analogist looks.
+related_field = "neurodevelopmental disorders"
+related_disorders = [
+    "Angelman syndrome",
+    "Fragile X syndrome",
+    "CDKL5 deficiency disorder",
+    "SYNGAP1-related disorder",
+    "MECP2 duplication syndrome",
+]
+
+[watch]
+# PubMed query.
+pubmed_query = '"Rett syndrome" OR MECP2'
+# Europe PMC searches full text by default, which matches papers that only mention the
+# disease in passing; restrict it to titles and abstracts.
+europe_pmc_query = '(TITLE_ABS:"Rett syndrome" OR TITLE_ABS:MECP2)'
+# Condition for ClinicalTrials.gov and CTIS.
+condition = "Rett syndrome"
+# Research organizations of this disease that have a connector: RSRT and IRSF.
+organization_sources = ["rsrt", "irsf"]

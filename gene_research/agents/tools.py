@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 
 from langchain_core.tools import StructuredTool, ToolException
 
+from ..diseases import DiseaseProfile
 from ..extraction import evidence_identifier, publication_status
 from ..models import SourceRecord, WorkRef
 from ..passages import abstract_passages, full_text_passages, trial_passages
@@ -52,7 +53,6 @@ from .report import (
 )
 from .workspace import Workspace, now, passage_id
 
-RELEVANT = re.compile(r"\brett\b|\bmecp2\b", re.IGNORECASE)
 EXPAND_LIMIT = 50  # edges fetched per node and direction
 BRANCHING = 3  # children followed per node at the next depth
 PASSAGE_CHARACTERS = 3000
@@ -64,6 +64,7 @@ class RunContext:
     sources: Sources
     guard: BudgetGuard
     run: dict
+    disease: DiseaseProfile
     source_lock: threading.Lock = field(default_factory=threading.Lock)
 
     def __post_init__(self):
@@ -150,7 +151,7 @@ def add_node(
     return True
 
 
-def score(graph: dict, identifier: str) -> int:
+def score(graph: dict, identifier: str, disease: DiseaseProfile) -> int:
     node = graph["nodes"][identifier]
     explored = {key for key, item in graph["nodes"].items() if item["expanded"] or item["read"]}
     linked = sum(
@@ -159,15 +160,15 @@ def score(graph: dict, identifier: str) -> int:
         if (cited == identifier and citing in explored)
         or (citing == identifier and cited in explored)
     )
-    return 3 * bool(RELEVANT.search(node["title"] or "")) + linked + node["seed"]
+    return 3 * disease.is_relevant(node["title"] or "") + linked + node["seed"]
 
 
-def frontier(graph: dict, limit: int) -> list[dict]:
+def frontier(graph: dict, limit: int, disease: DiseaseProfile) -> list[dict]:
     candidates = [
         node for node in graph["nodes"].values() if not node["read"] and len(node["expanded"]) < 2
     ]
     ranked = sorted(
-        ({**node, "score": score(graph, node["key"])} for node in candidates),
+        ({**node, "score": score(graph, node["key"], disease)} for node in candidates),
         key=lambda node: (-node["score"], node["depth"], node["key"]),
     )
     return [
@@ -352,9 +353,9 @@ def build_tools(ctx: RunContext, recorded_by: str) -> dict[str, StructuredTool]:
                             graph["edges"].append([*pair, source])
                             added_edges += 1
                     saturation.touch(state, children)
-                    next_level += sorted(children, key=lambda child: (-score(graph, child), child))[
-                        :BRANCHING
-                    ]
+                    next_level += sorted(
+                        children, key=lambda child: (-score(graph, child, ctx.disease), child)
+                    )[:BRANCHING]
                 level = next_level
             ws.save_graph(graph)
             ws.save_state(state)
@@ -364,12 +365,12 @@ def build_tools(ctx: RunContext, recorded_by: str) -> dict[str, StructuredTool]:
                 "edges_added": added_edges,
                 "source_truncated": truncated,
                 "search_ids": search_ids,
-                "top_frontier": frontier(graph, 5),
+                "top_frontier": frontier(graph, 5, ctx.disease),
             }
         )
 
     def score_frontier(limit):
-        return respond({"frontier": frontier(ws.graph(), limit)}, kinds=())
+        return respond({"frontier": frontier(ws.graph(), limit, ctx.disease)}, kinds=())
 
     def load_source(identifier: str) -> dict:
         source = ws.source(identifier)
@@ -815,7 +816,7 @@ def finalize(
         budget = ctx.guard.snapshot()
         parts = [
             body.strip(),
-            render_frontier(frontier(ws.graph(), 15)),
+            render_frontier(frontier(ws.graph(), 15, ctx.disease)),
             render_searches(ws.searches()),
             render_references(ledger, cited if cited else None),
         ]

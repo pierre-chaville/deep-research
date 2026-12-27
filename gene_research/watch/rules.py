@@ -13,6 +13,7 @@ from typing import Literal
 from pydantic import Field
 
 from ..database import ROOT
+from ..diseases import DiseaseProfile
 from ..models import Record
 
 RULES_FILE = ROOT / "config" / "materiality.toml"
@@ -52,12 +53,26 @@ class Event(Record):
     budget: EscalationLimits | None = None
 
 
-def load_rules(path: Path = RULES_FILE) -> list[Rule]:
+def load_rules(disease: DiseaseProfile, path: Path = RULES_FILE) -> list[Rule]:
+    """The rules with {disease} and {genes} filled in; fact fields stay for `evaluate`."""
+
+    def fill(template: str) -> str:
+        filled = template.replace("{disease}", disease.name)
+        return filled.replace("{genes}", "/".join(disease.genes))
+
     with path.open("rb") as file:
         rules = [Rule.model_validate(item) for item in tomllib.load(file).get("rule", [])]
     if len({rule.id for rule in rules}) != len(rules):
         raise ValueError(f"Duplicate rule IDs in {path}")
-    return rules
+    return [
+        rule.model_copy(
+            update={
+                "question": fill(rule.question),
+                "sub_questions": [fill(item) for item in rule.sub_questions],
+            }
+        )
+        for rule in rules
+    ]
 
 
 class _Facts(dict):

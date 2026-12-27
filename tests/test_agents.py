@@ -22,6 +22,7 @@ from gene_research.agents.records import Plan, SubQuestion
 from gene_research.agents.report import check_report, fallback_report
 from gene_research.agents.tools import RunContext, build_tools
 from gene_research.agents.workspace import Workspace
+from gene_research.diseases import load_disease
 from gene_research.models import CitationEdge, CitationResult, SourceRecord, WorkRef
 from gene_research.pipeline import describe_error
 
@@ -86,6 +87,7 @@ class ScriptedModel(GenericFakeChatModel):
 
 
 ids = count(1)
+RETT = load_disease("rett")
 
 
 def call(name, **args):
@@ -98,11 +100,12 @@ def make_context(root: Path, limits=None) -> RunContext:
         limits or BudgetLimits(),
         {"orchestrator": "synthetic/sol", "subagent": "synthetic/luna"},
         analogist=False,
+        disease=RETT,
         runs=root,
     )
     meta = ws.read_json("run.json")
     return RunContext(
-        ws, StubSources(), BudgetGuard(BudgetLimits.model_validate(meta["limits"])), meta
+        ws, StubSources(), BudgetGuard(BudgetLimits.model_validate(meta["limits"])), meta, RETT
     )
 
 
@@ -168,7 +171,11 @@ class ToolTests(unittest.TestCase):
             "subject": "eye-gaze device",
             "endpoint_domain": "communication",
             "direction": "positive",
+            "condition": "Rett syndrome",
         }
+        # No default: evidence is never labelled with a condition the agent did not state.
+        with self.assertRaisesRegex(ValueError, "condition"):
+            self.run_tool("record_evidence", **{k: args[k] for k in args if k != "condition"})
         self.assertEqual(self.run_tool("record_evidence", **args)["entry_id"], "E1")
         self.assertTrue(self.run_tool("record_evidence", **args)["duplicate"])
         [entry] = self.ctx.workspace.ledger()
@@ -270,6 +277,7 @@ class SeededPlanTests(unittest.TestCase):
             BudgetLimits(max_cost_usd=0.5, max_depth=1, max_spawns=4),
             {"orchestrator": "synthetic/sol", "subagent": "synthetic/luna"},
             analogist=False,
+            disease=RETT,
             runs=Path(tmp.name),
             seed_sub_questions=["What does the record state?", "Which papers report it?"],
             seeded_by="weekly watch 2026-W51",
@@ -278,6 +286,7 @@ class SeededPlanTests(unittest.TestCase):
         self.assertEqual([item.id for item in plan.sub_questions], ["Q1", "Q2"])
         self.assertEqual(plan.revisions[0].reason, "Seeded by weekly watch 2026-W51")
         self.assertEqual(ws.read_json("run.json")["seeded_by"], "weekly watch 2026-W51")
+        self.assertEqual(ws.read_json("run.json")["disease"], "rett")
         self.assertIn("What does the record state?", ws.path("plan.md").read_text(encoding="utf-8"))
 
 
@@ -380,6 +389,7 @@ class EndToEndTests(unittest.TestCase):
                 subject="eye-gaze device",
                 endpoint_domain="communication",
                 direction="positive",
+                condition="Rett syndrome",
             ),
             call(
                 "ReadingReport",

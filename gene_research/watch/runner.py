@@ -25,6 +25,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 
 from ..database import ROOT, SavedRecord, save_org_updates, save_studies
+from ..diseases import DiseaseProfile
 from ..extraction import ExtractionError, evidence_identifier, publication_status
 from ..llm import LLMError
 from ..models import OrgUpdate, SourceRecord
@@ -32,7 +33,7 @@ from ..pipeline import SOURCE_ERRORS, RunSummary, describe_error
 from ..sources import Sources
 from ..sources.trials import parse_study
 from . import digest, store
-from .rules import EscalationLimits, Rule, evaluate, load_rules, relate
+from .rules import EscalationLimits, Rule, evaluate, relate
 from .trial_diff import TrialChange, diff, tracked_fields
 
 CONFIG_FILE = ROOT / "config" / "watch.toml"
@@ -55,9 +56,7 @@ SOURCE_LABELS = {
 
 @dataclass(frozen=True)
 class WatchConfig:
-    query: str
-    europe_pmc_query: str
-    condition: str
+    disease: DiseaseProfile
     overlap_days: int
     first_window_days: int
     sources: list[str]
@@ -69,19 +68,18 @@ class WatchConfig:
     escalation_preset: EscalationLimits
 
 
-def load_config(path: Path = CONFIG_FILE) -> WatchConfig:
+def load_config(disease: DiseaseProfile, path: Path = CONFIG_FILE) -> WatchConfig:
     with path.open("rb") as file:
         raw = tomllib.load(file)
-    unknown = set(raw["sources"]) - set(ALL_SOURCES)
+    # Organization sources belong to a disease, so its profile names them.
+    unknown = set(raw["sources"]) - (set(ALL_SOURCES) - ORG_SOURCES)
     if unknown:
         raise ValueError(f"Unknown watch sources in {path}: {', '.join(sorted(unknown))}")
     return WatchConfig(
-        query=raw["query"],
-        europe_pmc_query=raw["europe_pmc_query"],
-        condition=raw["condition"],
+        disease=disease,
         overlap_days=raw["overlap_days"],
         first_window_days=raw["first_window_days"],
-        sources=raw["sources"],
+        sources=[*raw["sources"], *disease.watch.organization_sources],
         max_tracked_details=raw["max_tracked_details"],
         extraction_max_records=raw["extraction"]["max_records"],
         extraction_max_cost_usd=raw["extraction"]["max_cost_usd"],
@@ -113,7 +111,7 @@ class Watch:
     week: str
     now: datetime
     config: WatchConfig
-    rules: list[Rule] = field(default_factory=load_rules)
+    rules: list[Rule]
     extractor: Extractor | None = None  # None: extraction disabled (listed as overflow)
     escalator: Escalator | None = None  # None: escalation disabled (events listed)
     dry_run: bool = False
@@ -210,12 +208,13 @@ def _record_item(record: SourceRecord, saved: SavedRecord) -> dict:
 
 
 def _poll_literature(watch: Watch, source: str, start: datetime, end: datetime):
+    disease = watch.config.disease
     if source == "pubmed":
-        return watch.sources.pubmed_window(watch.config.query, start.date(), end.date())
+        return watch.sources.pubmed_window(disease.watch.pubmed_query, start.date(), end.date())
     if source == "europe-pmc":
-        query = watch.config.europe_pmc_query
+        query = disease.watch.europe_pmc_query
         return watch.sources.europe_pmc_window(query, start.date(), end.date())
-    return watch.sources.preprints(start.date(), end.date(), source)
+    return watch.sources.preprints(start.date(), end.date(), disease.is_relevant, source)
 
 
 # Step 2.
@@ -234,7 +233,7 @@ def step_poll(watch: Watch, results: dict) -> dict:
                     else watch.sources.irsf_updates(since=start)
                 )
             elif source == "ctis":
-                fetched = watch.sources.ctis(watch.config.condition)
+                fetched = watch.sources.ctis(watch.config.disease.watch.condition)
             else:
                 fetched = _poll_literature(watch, source, start, end)
         except SOURCE_ERRORS as error:
@@ -297,7 +296,7 @@ def step_trials(watch: Watch, results: dict) -> dict:
         return {"status": "skipped", "results": 0}
     baseline = store.is_baseline(watch.url, watch.week)
     try:
-        rows = watch.sources.trial_records(watch.config.condition)
+        rows = watch.sources.trial_records(watch.config.disease.watch.condition)
     except SOURCE_ERRORS as error:
         return {"status": "failed", "error": describe_error(error), "results": 0}
     seen = {row["protocolSection"]["identificationModule"]["nctId"] for row in rows}

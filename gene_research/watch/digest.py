@@ -102,7 +102,7 @@ def render(week, results, config, now, dry_run, reports) -> str:
     extract = results["extract"]
     relations = results["compare"]["relations"]
     events = results["escalate"]["events"]
-    lines = [f"# Rett syndrome weekly watch: {week}", ""]
+    lines = [f"# {config.disease.name} weekly watch: {week}", ""]
     if dry_run:
         lines += [
             (
@@ -374,7 +374,7 @@ def _render_coverage(results: dict, config) -> list[str]:
     lines += [
         "",
         (
-            f"Query: `{config.query}`; condition: `{config.condition}`. Windows overlap the "
+            f"Query: `{config.disease.watch.pubmed_query}`; condition: `{config.disease.watch.condition}`. Windows overlap the "
             f"previous poll by {config.overlap_days} days to catch late indexing. Watermarks "
             "advance only for sources that succeeded, so a failed source is polled again from "
             "its last successful window."

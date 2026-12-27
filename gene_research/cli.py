@@ -23,6 +23,7 @@ from .database import (
     save_studies,
     setting,
 )
+from .diseases import DEFAULT_DISEASE, list_diseases, load_disease, run_disease
 from .embeddings import embed_pending
 from .http import HttpGateway
 from .llm import DEFAULT_EMBEDDING_MODEL, LLMError, OpenRouter, research_models
@@ -215,7 +216,12 @@ def run_research(ws, parser, resume: bool) -> None:
 
     key = require_key(parser)
     archive = archive_or_error(parser)
-    models = ws.read_json("run.json")["models"]
+    meta = ws.read_json("run.json")
+    models = meta["models"]
+    try:
+        run_disease(meta)
+    except ValueError as error:
+        parser.error(str(error))
 
     def role(model_id: str):
         model = ChatOpenRouter(
@@ -282,8 +288,12 @@ def limits_from(args):
 def cmd_research_start(args, parser) -> None:
     from .agents import orchestrator
 
+    try:
+        disease = load_disease(args.disease)
+    except ValueError as error:
+        parser.error(str(error))
     ws = orchestrator.start(
-        args.question, limits_from(args), research_models(), not args.no_analogist
+        args.question, limits_from(args), research_models(), not args.no_analogist, disease
     )
     run_research(ws, parser, resume=False)
 
@@ -357,10 +367,11 @@ def cmd_eval_run(args, parser) -> None:
 
     try:
         scenario = evaluation.load_scenario(args.scenario)
-    except FileNotFoundError as error:
+        disease = load_disease(scenario.get("disease", DEFAULT_DISEASE))
+    except (FileNotFoundError, ValueError) as error:
         parser.error(str(error))
     ws = orchestrator.start(
-        scenario["question"], BudgetLimits(**scenario["budget"]), research_models(), True
+        scenario["question"], BudgetLimits(**scenario["budget"]), research_models(), True, disease
     )
     run_research(ws, parser, resume=False)
     score = evaluation.score_run(ws, scenario)
@@ -368,7 +379,7 @@ def cmd_eval_run(args, parser) -> None:
     print(f"Saved {evaluation.save_score(ws, score)}")
 
 
-def watch_escalator(parser, week: str):
+def watch_escalator(parser, week: str, disease):
     """Escalation runs: the research agent with the watch's preset, no analogist, and the
     rule's sub-questions as a seeded plan (ARCHITECTURE_PROPOSAL.md section 8.6)."""
     from .agents import orchestrator
@@ -381,6 +392,7 @@ def watch_escalator(parser, week: str):
             BudgetLimits(**limits.model_dump()),
             research_models(),
             analogist=False,
+            disease=disease,
             seed_sub_questions=sub_questions,
             seeded_by=f"weekly watch {week}",
         )
@@ -404,7 +416,9 @@ def cmd_watch_run(args, parser) -> None:
     url = require_database(parser)
     archive = archive_or_error(parser)
     try:
-        config, rules = runner.load_config(), load_rules()
+        # One disease until the watch tables are kept per disease.
+        disease = load_disease(DEFAULT_DISEASE)
+        config, rules = runner.load_config(disease), load_rules(disease)
     except (OSError, ValueError, KeyError, tomllib.TOMLDecodeError, ValidationError) as error:
         parser.error(f"Invalid watch configuration: {error}")
     now = datetime.now(UTC)
@@ -448,7 +462,7 @@ def cmd_watch_run(args, parser) -> None:
             config=config,
             rules=rules,
             extractor=extractor,
-            escalator=None if "escalate" in disabled else watch_escalator(parser, week),
+            escalator=None if "escalate" in disabled else watch_escalator(parser, week, disease),
             dry_run=args.dry_run,
             disabled=disabled,
         )
@@ -575,6 +589,12 @@ def build_parser() -> argparse.ArgumentParser:
     research_commands = research_parser.add_subparsers(dest="research_command", required=True)
     start_parser = research_commands.add_parser("start", help="Start a new investigation")
     start_parser.add_argument("question")
+    start_parser.add_argument(
+        "--disease",
+        choices=list_diseases(),
+        default=DEFAULT_DISEASE,
+        help=f"Disease profile in config/diseases/ (default: {DEFAULT_DISEASE})",
+    )
     start_parser.add_argument(
         "--no-analogist", action="store_true", help="Do not offer the cross-disease analogist"
     )

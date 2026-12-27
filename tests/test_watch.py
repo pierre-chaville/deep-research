@@ -19,6 +19,7 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
 from gene_research.database import migrate, save_studies
+from gene_research.diseases import load_disease
 from gene_research.http import HttpGateway
 from gene_research.sources import Sources, europepmc, pubmed
 from gene_research.sources.trials import parse_study
@@ -152,8 +153,11 @@ class TrialDiffTests(unittest.TestCase):
         self.assertIsNone(fields["maximum_age"])
 
 
+RETT = load_disease("rett")
+
+
 class RuleTests(unittest.TestCase):
-    rules = load_rules()
+    rules = load_rules(RETT)
 
     def fact(self, **values):
         return {
@@ -169,7 +173,7 @@ class RuleTests(unittest.TestCase):
                 "results_posted",
                 "phase2_3_status_change",
                 "first_in_human",
-                "mecp2_targeted_outcome",
+                "gene_targeted_outcome",
                 "contradiction_candidate",
             },
         )
@@ -196,7 +200,7 @@ class RuleTests(unittest.TestCase):
         fact = {"kind": "extraction", "subject": "PMID:1", "modalities": ["gene_therapy"]}
         self.assertEqual(evaluate(self.rules, [fact | {"results": []}]), [])
         [event] = evaluate(self.rules, [fact | {"results": [{"endpoint": "x"}]}])
-        self.assertEqual(event.rule_id, "mecp2_targeted_outcome")
+        self.assertEqual(event.rule_id, "gene_targeted_outcome")
 
     def test_significance_is_read_from_the_text_only(self):
         cases = {
@@ -300,9 +304,7 @@ class WeekTests(unittest.TestCase):
 
 
 CONFIG = WatchConfig(
-    query="Rett",
-    europe_pmc_query="TITLE_ABS:Rett",
-    condition="Rett syndrome",
+    disease=RETT,
     overlap_days=14,
     first_window_days=7,
     sources=["pubmed", "europe-pmc", "biorxiv", "medrxiv", "clinicaltrials"],
@@ -449,6 +451,7 @@ class TwoWeekReplayTests(unittest.TestCase):
             week=week,
             now=now,
             config=CONFIG,
+            rules=load_rules(RETT),
             escalator=escalator or self.escalate,
             reports=self.tmp / "weekly_reports",
             disabled={"extract": "extraction disabled in this test"},

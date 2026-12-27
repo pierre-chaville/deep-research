@@ -13,6 +13,7 @@ Python 3.13, FastAPI, Pydantic v2, httpx, and psycopg 3 against PostgreSQL with 
 | `pipeline.py` | Module B jobs: gather passages, skip unchanged input, extract, store the run | Contain SQL or parsing |
 | `http.py` | `HttpGateway`: the only outbound HTTP path for sources (spacing, retries) | Parse payloads or touch the database |
 | `sources/` | One module per connector (`pubmed.py`, `europepmc.py`, `trials.py`, `openalex.py`, `biorxiv.py`, `ctis.py`, `rsrt.py`, `irsf.py`; `html_text.py` turns untrusted HTML into text): a fetch function using the gateway plus a pure `parse_*` function. `Sources` in `__init__.py` is the facade callers use | Touch the database or FastAPI |
+| `diseases.py` | `DiseaseProfile`: loads and validates `config/diseases/<id>.toml` (names, genes, relevance terms, related disorders, watch queries, organization sources); `run_disease` for a run's profile | Contain facts about a disease |
 | `database.py` | Connection settings, migrations, writes (`save_studies`), identifier reconciliation | Call external APIs |
 | `api.py` | HTTP routes, request validation, mapping failures to HTTP responses. `/api/runs` reads research runs through `agents/browse.py`; run IDs are validated by pattern before any file is read. `/api/kb/*` serves the knowledge base through `kb.py` (and trial history and watch weeks through `watch/store.py`); without a database it answers 503. `/api/watch/*` serves the watch weeks and events through `watch/browse.py`. `/api/eval` serves scenarios and saved scores through `evaluation.py`. `/api/launch/*` starts and stops jobs through `jobs.py`, behind `local_request` (this computer, `X-Gene-Research-Request` header) and `GENE_RESEARCH_WEB_LAUNCH` | Contain parsing or SQL |
 | `migrate.py` | CLI wrapper around `database.migrate` | |
@@ -81,6 +82,14 @@ Keep this split when adding features. A new external source is a new module in `
 - Database tests run only when `GENE_RESEARCH_TEST_DATABASE_URL` is set. They create and drop a throw-away schema (`tests/test_database.py`). Never point them at a database holding real data.
 - For each new connector, cover the parsing contract with a fixture, a failure that lands in `unavailable_sources`, and missing fields that stay `None`.
 - Benchmark questions from the project brief (adult communication, mouse-to-trial gaps, and others) make good scenario names. Keep their fixtures synthetic.
+
+## Disease profiles
+
+- Anything specific to one disease belongs in its profile, not in code, prompts or rules. Take a `DiseaseProfile` as an argument; use `DEFAULT_DISEASE` only at entry points (CLI, API).
+- `config/materiality.toml` may use `{disease}` and `{genes}`, which `load_rules(disease)` fills in. `config/watch.toml` holds only what every disease shares.
+- Never default an evidence `condition` to the run's disease: it names what the source studied.
+- The weekly watch and the web app use `DEFAULT_DISEASE` only, because the watch and knowledge-base tables have no disease column yet. Do not run the watch for another disease before they do.
+- Do not add a profile from memory: check its gene symbols, synonyms and queries against a source, and have a person review it.
 
 ## Weekly watch (Module C)
 

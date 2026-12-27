@@ -1,10 +1,10 @@
-"""bioRxiv and medRxiv preprints posted in a date window, filtered for Rett relevance.
+"""bioRxiv and medRxiv preprints posted in a date window, filtered for relevance to a disease.
 
 The details endpoint has no keyword search, so the whole window is paged (30 records per
-page) and filtered locally on title and abstract.
+page) and filtered locally on title and abstract by the caller's test.
 """
 
-import re
+from collections.abc import Callable
 from datetime import date
 
 from ..http import HttpGateway
@@ -12,7 +12,6 @@ from ..models import SourceRecord
 
 BIORXIV = "https://api.biorxiv.org"
 SERVERS = {"biorxiv": "bioRxiv", "medrxiv": "medRxiv"}
-RELEVANT = re.compile(r"\brett\b|\bmecp2\b", re.IGNORECASE)
 MAX_PAGES = 200
 
 
@@ -20,6 +19,7 @@ def preprints(
     gateway: HttpGateway,
     start: date,
     end: date,
+    relevant: Callable[[str], bool],
     server: str = "biorxiv",
     max_pages: int = MAX_PAGES,
 ) -> list[SourceRecord]:
@@ -35,7 +35,7 @@ def preprints(
         rows = payload["collection"]
         if not rows:
             return studies
-        studies.extend(parse_rows(rows, server))
+        studies.extend(parse_rows(rows, server, relevant))
         message = payload["messages"][0]
         cursor = int(message["cursor"]) + int(message["count"])
         if cursor >= int(message["total"]):
@@ -45,7 +45,9 @@ def preprints(
     )
 
 
-def parse_rows(rows: list[dict], server: str) -> list[SourceRecord]:
+def parse_rows(
+    rows: list[dict], server: str, relevant: Callable[[str], bool]
+) -> list[SourceRecord]:
     return [
         SourceRecord(
             title=row["title"],
@@ -55,5 +57,5 @@ def parse_rows(rows: list[dict], server: str) -> list[SourceRecord]:
             abstract=row.get("abstract") or None,
         )
         for row in rows
-        if RELEVANT.search(f"{row['title']} {row.get('abstract') or ''}")
+        if relevant(f"{row['title']} {row.get('abstract') or ''}")
     ]

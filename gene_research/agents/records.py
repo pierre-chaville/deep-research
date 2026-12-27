@@ -181,8 +181,8 @@ class RecordEvidenceInput(Record):
     endpoint_domain: EndpointDomain | None = None
     direction: Direction
     condition: str = Field(
-        default="Rett syndrome",
-        description="Condition studied in the quoted evidence (e.g. Angelman syndrome for analogies).",
+        min_length=2,
+        description="Condition actually studied in the quoted evidence, as the source names it.",
     )
 
 

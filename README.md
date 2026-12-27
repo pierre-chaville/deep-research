@@ -1,6 +1,6 @@
 # Genetic Disease Research Assistant
 
-An evidence-grounded literature research tool for genetic diseases. Rett syndrome is the first, and so far the only, disease it supports. It is research assistance, not clinical advice.
+An evidence-grounded literature research tool for genetic diseases. Rett syndrome is the first, and so far the only, disease with a profile. It is research assistance, not clinical advice.
 
 The first increment provides a web search across PubMed, Europe PMC, and ClinicalTrials.gov. See [the architecture proposal](ARCHITECTURE.md) for the planned deep research, knowledge base, and weekly watch.
 
@@ -92,6 +92,7 @@ The research agent (Module A) decomposes a question into sub-questions, dispatch
 .venv/Scripts/python -m gene_research eval score 20261223T101500Z-a1b2c3 --scenario adult-communication
 ```
 
+- `--disease` selects a disease profile from `config/diseases/` (default `rett`). The profile supplies the disease name, genes, relevance terms and related disorders used in the prompts and the ranking of leads. The web app and the weekly watch use the Rett profile only for now.
 - Models: `GENE_RESEARCH_MODEL_ORCHESTRATOR` (orchestrator and critic, default `openai/gpt-6.2-sol`) and `GENE_RESEARCH_MODEL_SUBAGENT` (other sub-agents, default `openai/gpt-6-luna`) through OpenRouter.
 - Everything a run produces is in `runs/<run_id>/` (git-ignored): the plan and its revision log, the evidence ledger, adversarial checks, the search log, the citation graph, sub-agent notes and `report.md`.
 - Every quote in the ledger is verified against the stored source text. The report cites ledger entries; references, the search log and the unexplored frontier are rendered from the run files, and model interpretation is labeled. If the agent cannot finish a checked report, a deterministic report of the verified evidence is written instead.
@@ -122,7 +123,7 @@ It needs `DATABASE_URL`. Run `python -m gene_research migrate` first.
 .venv/Scripts/python -m gene_research watch status
 ```
 
-- **Settings:** query, sources, overlap and the weekly budgets are in `config/watch.toml`. An escalation run defaults to 10 minutes, $0.50, citation depth 1 and 4 sub-agent dispatches, with no analogist.
+- **Settings:** shared sources, overlap and the weekly budgets are in `config/watch.toml`; queries and organization sources are in the disease profile, `config/diseases/rett.toml`. An escalation run defaults to 10 minutes, $0.50, citation depth 1 and 4 sub-agent dispatches, with no analogist.
 - **Resume:** each step is recorded per ISO week. Rerunning the same week resumes at the first unfinished step, and a finished week is not run again.
 - **Failed sources:** a source that fails keeps its watermark, so next week's window covers the gap. The digest's Coverage section lists every source with its window, result count and any failure. An empty week still reports what was searched.
 - **Labels:** registry changes and contradiction candidates are computed from structured fields. Escalation sections are model-written reports, labelled as such, with their own provenance checks.

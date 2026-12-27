@@ -4,7 +4,7 @@ A LangChain Deep Agent (`deepagents` on LangGraph) that runs a multi-hop literat
 
 ## Entry points
 
-- `python -m gene_research research start "<question>" [--max-cost 5] [--max-minutes 45] [--max-api-calls 600] [--max-depth 3] [--max-spawns 24] [--no-analogist]`
+- `python -m gene_research research start "<question>" [--disease rett] [--max-cost 5] [--max-minutes 45] [--max-api-calls 600] [--max-depth 3] [--max-spawns 24] [--no-analogist]`
 - `python -m gene_research research resume RUN_ID`: rebuilds the agent and continues from the run files.
 - `python -m gene_research research status [RUN_ID]`
 - `python -m gene_research eval score RUN_ID --scenario adult-communication` and `eval run --scenario …` (`gene_research/evaluation.py`, scenarios in `eval/scenarios/`, scores in the git-ignored `eval/results/`).
@@ -23,7 +23,7 @@ A LangChain Deep Agent (`deepagents` on LangGraph) that runs a multi-hop literat
 | `saturation.py` | Wave metrics and sub-question coverage |
 | `report.py` | `check_report`, cleaning, rendering of references, searches, frontier, footer; `fallback_report` |
 | `browse.py` | Read side for the web app (`/api/runs`): run summaries and detail from the run files and `eval/results/`; never writes. Tolerates a JSONL line still being written |
-| `prompts.py` | System prompts; bump `PROMPT_VERSION` on any change |
+| `prompts.py` | System prompts, as functions of the `DiseaseProfile`; bump `PROMPT_VERSION` on any change |
 
 ## Agents and tools
 
@@ -44,7 +44,7 @@ A LangChain Deep Agent (`deepagents` on LangGraph) that runs a multi-hop literat
 
 | File | Written by |
 | --- | --- |
-| `run.json` | `start`: question, limits, model IDs, prompt and extraction schema versions |
+| `run.json` | `start`: disease ID (absent in older runs, which are Rett syndrome runs), question, limits, model IDs, prompt and extraction schema versions |
 | `plan.json`, `plan.md` | `plan_revise` (IDs are never dropped; pruning is a status; `evidence_gap` needs existing search IDs), refreshed by `end_wave` |
 | `evidence_ledger.jsonl` | `record_evidence` only: quote verified and stored as the passage's own text, deduplicated per passage |
 | `checks.jsonl`, `contradictions.md`, `contradictions.json` | `record_check` |

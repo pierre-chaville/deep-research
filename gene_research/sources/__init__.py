@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from datetime import date, datetime
 
 import httpx
@@ -54,8 +55,10 @@ class Sources:
     def openalex_citations(self, identifier: str, direction: str, limit: int = 100):
         return openalex.citations(self.gateway, identifier, direction, limit, self.openalex_api_key)
 
-    def preprints(self, start: date, end: date, server: str = "biorxiv"):
-        return biorxiv.preprints(self.gateway, start, end, server)
+    def preprints(
+        self, start: date, end: date, relevant: Callable[[str], bool], server: str = "biorxiv"
+    ):
+        return biorxiv.preprints(self.gateway, start, end, relevant, server)
 
     def ctis(self, condition: str):
         return ctis.search(self.gateway, condition)
